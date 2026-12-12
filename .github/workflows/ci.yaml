@@ -56,6 +56,8 @@ jobs:
       CC: clang
       CXX: clang++
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # the backend of the end-to-end tests and the fixture generator run MuJoCo under xvfb, as the pytest job
+      MUJOCO_GL: glfw
     defaults:
       run:
         working-directory: extensions/rcs_webxr/web
@@ -93,24 +95,48 @@ jobs:
         env:
           RCS_WEBXR_SKIP_WEB_BUILD: "1"
         run: python -m pip install -ve extensions/rcs_webxr
+      - name: Use this Python for the end-to-end backend
+        run: echo "RCS_WEBXR_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
       - name: Lint TypeScript (eslint)
         run: npm run lint
       - name: Type-check TypeScript (tsc)
         run: npm run typecheck
       - name: Unit tests (vitest)
         run: npm test
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('extensions/rcs_webxr/web/package-lock.json') }}
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
-      - name: End-to-end tests (playwright)
-        run: xvfb-run npm run test:e2e
+      - name: Cache the generated scene fixtures and simplified meshes
+        uses: actions/cache@v4
+        with:
+          path: extensions/rcs_webxr/web/tests/fixtures/generated
+          # regenerated when the generator, the exporter or the FR3 scene changes
+          key: webxr-fixtures-${{ runner.os }}-${{ hashFiles('extensions/rcs_webxr/web/tests/fixtures/generate_scene_fixtures.py', 'extensions/rcs_webxr/web/tests/e2e/global-setup.ts', 'extensions/rcs_webxr/src/rcs_webxr/scene.py', 'extensions/rcs_webxr/src/rcs_webxr/mesh_simplify.py', 'python/rcs/envs/configs.py') }}
+      - name: End-to-end tests (playwright; mock server and the real python server)
+        timeout-minutes: 30
+        env:
+          PLAYWRIGHT_HTML_OPEN: never
+        run: xvfb-run npm run test:e2e -- --reporter=list,html
+      - name: Check that no backend process of the end-to-end tests is left
+        if: always()
+        run: |
+          if pgrep -fa "e2e_backend/backend.py"; then
+            echo "backend processes outlived the Playwright run"
+            exit 1
+          fi
       - name: Python tests for rcs_webxr (pytest)
         working-directory: .
         run: xvfb-run python -m pytest extensions/rcs_webxr/tests
-      - name: Upload Playwright report
+      - name: Upload the Playwright report and the backend logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: rcs-webxr-playwright-report
+          # test-results holds, per failed test, its trace and backend.log (the Python server's log)
           path: |
             extensions/rcs_webxr/web/playwright-report
             extensions/rcs_webxr/web/test-results
