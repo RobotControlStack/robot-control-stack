@@ -9,7 +9,7 @@ import { headsetNow } from "./net/clock";
 import { Connection } from "./net/connection";
 import { View } from "./render/view";
 import { AssetCache } from "./scene/asset-cache";
-import { SceneController, sceneStatusText } from "./scene/controller";
+import { SceneController, sceneStatusText, statsText } from "./scene/controller";
 import { decodeTexture } from "./scene/texture-decode";
 import { ShellView } from "./ui/shell";
 import { StaticRobotFrame } from "./xr/robot-frame";
@@ -111,9 +111,20 @@ async function main(): Promise<void> {
     scene.applyState();
   };
   shell.renderScene(sceneStatusText(scene.status), null);
+  view.setStats(statsText(scene.status));
   scene.events.on("change", (status) => {
     shell.renderScene(sceneStatusText(status), status.error);
+    view.setStats(statsText(status));
     view.requestRender();
+  });
+  // the desktop camera is framed on the first scene of a model; replacing the scene of the same model keeps
+  // the user's view
+  let framedModel: string | null = null;
+  scene.events.on("shown", (built) => {
+    const m = built.manifest;
+    if (m.name === framedModel) return;
+    framedModel = m.name;
+    view.frame(m.center, m.extent);
   });
   scene.events.on("transferError", (error) => {
     // a server bug (protocol/README.md section 6): keep the old scene, report, close with 4000
@@ -137,10 +148,12 @@ async function main(): Promise<void> {
     onEntered: () => {
       shell.showMessage("");
       scene.setXrMode(true);
+      view.setXr(true);
       app.state.xrEntered();
     },
     onExited: () => {
       scene.setXrMode(false);
+      view.setXr(false);
       app.state.xrExited();
       view.resize();
     },

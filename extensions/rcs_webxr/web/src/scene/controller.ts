@@ -81,6 +81,14 @@ export function sceneStatusText(status: SceneStatus): string {
   return parts.length === 0 ? "no scene" : parts.join("; ");
 }
 
+/** The short stats line of the desktop viewer: bodies, triangles and state rate of the shown scene. */
+export function statsText(status: SceneStatus): string {
+  const s = status.shown;
+  if (s === null) return "no scene";
+  const rate = status.stateRate === null ? "-" : `${status.stateRate.toFixed(0)} Hz`;
+  return `${String(s.bodies)} bodies · ${String(s.triangles)} triangles · state ${rate}`;
+}
+
 async function decodeAll(
   textures: ReadonlyMap<string, TextureAsset>,
   decode: (asset: TextureAsset) => Promise<DecodedImage>,

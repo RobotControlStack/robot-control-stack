@@ -68,3 +68,14 @@ button {
   border-left: 3px solid #ffb020;
   padding-left: 0.5rem;
 }
+.stats {
+  position: absolute;
+  left: 0.5rem;
+  bottom: 0.5rem;
+  z-index: 1;
+  font: 0.8rem ui-monospace, monospace;
+  color: #ccc;
+  background: rgb(0 0 0 / 50%);
+  padding: 0.15rem 0.4rem;
+  pointer-events: none;
+}

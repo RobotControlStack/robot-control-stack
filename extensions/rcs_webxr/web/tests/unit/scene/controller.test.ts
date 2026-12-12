@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import type { SceneManifest, TextureAsset, ToBrowserMessage } from "../../../src/protocol/codec";
 import { AssetCache } from "../../../src/scene/asset-cache";
-import { EMPTY_STATUS, SceneController, sceneStatusText } from "../../../src/scene/controller";
+import { EMPTY_STATUS, SceneController, sceneStatusText, statsText } from "../../../src/scene/controller";
 import type { SceneStatus } from "../../../src/scene/controller";
 import type { TransferError } from "../../../src/scene/transfer";
 import { ALPHA_TEXTURE_ID, BARE_MESH_ID, FakeImage, MESH_ID, TEXTURE_ID, meshAsset, sceneManifest, textureAsset } from "./scene-fixtures";
@@ -240,5 +240,14 @@ describe("sceneStatusText", () => {
       "scene (3): 20 bodies, 40 geoms, 1234 triangles; building",
     );
     expect(sceneStatusText({ ...EMPTY_STATUS, receiving: { sceneId: 4, held: 2, total: 5 } })).toBe("receiving scene 4: 2/5 assets");
+  });
+});
+
+describe("statsText", () => {
+  it("shows bodies, triangles and state rate", () => {
+    expect(statsText(EMPTY_STATUS)).toBe("no scene");
+    const shown = { sceneId: 3, name: "fr3", bodies: 20, geoms: 40, triangles: 1234, buildMs: 5 };
+    expect(statsText({ ...EMPTY_STATUS, shown })).toBe("20 bodies · 1234 triangles · state -");
+    expect(statsText({ ...EMPTY_STATUS, shown, stateRate: 59.6 })).toBe("20 bodies · 1234 triangles · state 60 Hz");
   });
 });

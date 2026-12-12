@@ -1,9 +1,15 @@
-// three.js rendering: a transparent renderer (so passthrough shows behind it in immersive-ar), a desktop
-// camera, and the robot-frame node with its coordinate-axis marker. Thin: the maths is in xr/frame-maths.ts.
+// three.js rendering: a transparent renderer (so passthrough shows behind it in immersive-ar), the desktop
+// viewer's orbit camera, and the robot-frame node with its coordinate-axis marker, under which the MuJoCo
+// scene hangs in RCS axes. Thin: the maths is in xr/frame-maths.ts and scene/framing.ts.
+//
+// Outside XR it renders on demand (camera moved, state frame, scene change, resize), not in a loop: the
+// scene only changes when something arrives. In XR the session's frame loop renders every frame.
 
 import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 import type { Pose7 } from "../protocol/conventions";
+import { frameScene } from "../scene/framing";
 import { robotFrameTransform } from "../xr/frame-maths";
 
 /** Length of each marker axis, m. */
@@ -47,6 +53,10 @@ export class View {
   readonly camera: THREE.PerspectiveCamera;
   /** node at the robot frame; its children are in RCS axes */
   readonly robotRoot = new THREE.Group();
+  /** orbit controls of the desktop viewer (disabled in XR) */
+  readonly controls: OrbitControls;
+  /** the stats line drawn over the view */
+  readonly stats: HTMLElement;
   readonly #container: HTMLElement;
   #renderRequested = false;
   /** called right before every render, e.g. to apply the newest body poses */
@@ -62,9 +72,18 @@ export class View {
     this.renderer.xr.setReferenceSpaceType("local-floor");
     container.append(this.renderer.domElement);
 
-    this.camera = new THREE.PerspectiveCamera(50, 1, 0.01, 100);
+    this.camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100);
     this.camera.position.set(0.6, 0.5, 0.6);
     this.camera.lookAt(0, 0, 0);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.addEventListener("change", () => {
+      this.requestRender();
+    });
+
+    this.stats = container.ownerDocument.createElement("div");
+    this.stats.className = "stats";
+    this.stats.dataset.testid = "stats";
+    container.append(this.stats);
 
     this.robotRoot.name = "robot-frame";
     this.robotRoot.add(createAxisMarker());
@@ -82,6 +101,34 @@ export class View {
     const t = robotFrameTransform(frameRcs);
     this.robotRoot.position.set(...t.position);
     this.robotRoot.quaternion.set(...t.quaternion);
+  }
+
+  /**
+   * Points the desktop camera at a model (`center`, `extent` in RCS world coordinates, mjModel.stat) the
+   * way MuJoCo's viewer starts. The robot-frame node converts RCS axes, so RCS +z is up on screen.
+   */
+  frame(center: readonly [number, number, number], extent: number): void {
+    const f = frameScene(center, extent);
+    this.robotRoot.updateMatrixWorld(true);
+    const eye = this.robotRoot.localToWorld(new THREE.Vector3(...f.eye));
+    const target = this.robotRoot.localToWorld(new THREE.Vector3(...f.target));
+    this.camera.near = f.near;
+    this.camera.far = f.far;
+    this.camera.position.copy(eye);
+    this.camera.up.set(0, 1, 0);
+    this.camera.updateProjectionMatrix();
+    this.controls.target.copy(target);
+    this.controls.update();
+    this.requestRender();
+  }
+
+  setStats(text: string): void {
+    if (this.stats.textContent !== text) this.stats.textContent = text;
+  }
+
+  /** XR started or ended: the orbit controls only act on the desktop camera. */
+  setXr(presenting: boolean): void {
+    this.controls.enabled = !presenting;
   }
 
   resize(): void {
