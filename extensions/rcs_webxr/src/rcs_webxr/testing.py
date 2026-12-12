@@ -12,7 +12,11 @@ or plain WebSocket), performs the handshake as operator or viewer, and then
 * answers the server's pings, and measures the round-trip time with its own;
 * records everything it receives, decoded: all messages in order, the scene it reconstructed from
   ``scene_begin``, the assets and ``scene_end`` (like the browser, it keeps assets across scenes and announces
-  them as ``cached_assets`` when it reconnects), ``state`` frames, ``status``, ``haptic`` and ``video_windows``.
+  them as ``cached_assets`` when it reconnects), ``state`` frames, ``status``, ``haptic`` and ``video_windows``;
+* with ``video=True``, receives the camera windows over WebRTC like the browser (aiortc as the client): it
+  answers the server's offers, trickles its ICE candidates (``trickle=True``) and decodes the video tracks.
+  :meth:`FakeHeadset.wait_video_frame` returns a window's decoded image (BGR) with its timing, and
+  :attr:`FakeHeadset.video_frame_counts` counts frames per window.
 
 Example::
 
@@ -42,11 +46,12 @@ import asyncio
 import concurrent.futures
 import contextlib
 import itertools
+import logging
 import ssl
 import threading
 import time
-from collections.abc import Callable, Coroutine, Iterable, Sequence
-from dataclasses import replace
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
+from dataclasses import dataclass, replace
 from typing import Any, TypeVar, cast
 from urllib.parse import urlsplit, urlunsplit
 
@@ -75,7 +80,9 @@ from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed
 
-__all__ = ["FakeHeadset", "HandshakeRejected", "neutral_controller_data", "trajectory"]
+__all__ = ["FakeHeadset", "HandshakeRejected", "VideoFrameInfo", "neutral_controller_data", "trajectory"]
+
+logger = logging.getLogger(__name__)
 
 M = TypeVar("M", bound=protocol.Message)
 T = TypeVar("T")
@@ -119,6 +126,30 @@ def neutral_controller_data(timestamp: float = 0.0, seq: int = 0) -> ControllerD
     )
 
 
+@dataclass(frozen=True, slots=True)
+class VideoFrameInfo:
+    """A decoded video frame of a camera window, as :meth:`FakeHeadset.wait_video_frame` returns it."""
+
+    window: str
+    mid: str
+    #: the picture, BGR ``uint8`` ``(height, width, 3)``; a stereo window's left and right image side by side
+    image: Any
+    #: frames received on this track so far, this one included
+    index: int
+    #: ``time.monotonic()`` when the frame was decoded
+    received_at: float
+    #: RTP timestamp of the frame (90 kHz)
+    pts: int | None
+
+
+@dataclass(eq=False)
+class _Track:
+    mid: str
+    frames: int = 0
+    frame: Any = None  # newest av.VideoFrame
+    received_at: float = 0.0
+
+
 def _ws_url(target: Any) -> str:
     """The WebSocket URL for a server, its page URL or a WebSocket URL."""
     if not isinstance(target, str):  # a WebXRServer
@@ -148,6 +179,9 @@ class FakeHeadset:
         timeout: seconds to wait for the connection, ``welcome`` and in the ``wait_for`` methods.
         clock: the headset clock for timestamps (``time.time`` by default).
         connect: connect and perform the handshake in the constructor.
+        video: receive the camera windows over WebRTC (answer offers, decode the tracks).
+        trickle: send the ICE candidates as ``rtc_candidate`` messages after the answer, like a browser, instead
+            of in the answer's SDP.
     """
 
     def __init__(
@@ -164,6 +198,8 @@ class FakeHeadset:
         timeout: float = 5.0,
         clock: Callable[[], float] = time.time,
         connect: bool = True,
+        video: bool = False,
+        trickle: bool = True,
     ) -> None:
         self.url = _ws_url(target)
         self.device_name = device_name
@@ -176,6 +212,8 @@ class FakeHeadset:
         self.timeout = timeout
         self.clock = clock
         self.name = f"FakeHeadset-{next(_ids)}"
+        self.video = video
+        self.trickle = trickle
 
         self.controller = neutral_controller_data()
         # the connection lives in a private event loop thread, so that all socket I/O happens in one thread
@@ -209,6 +247,14 @@ class FakeHeadset:
         self.close_reason: str = ""
         self._closed = threading.Event()
         self._closed.set()
+
+        # WebRTC video (only with video=True); the peer connection lives in the connection's event loop
+        self._pc: Any = None
+        self._video_ops: asyncio.Queue[Callable[[], Awaitable[None]]] | None = None
+        self._tracks: dict[str, _Track] = {}  # by mid, guarded by _cond
+        self._video_tasks: list[asyncio.Task[None]] = []
+        self.offers: list[str] = []
+        self.video_errors: list[str] = []
 
         if connect:
             self.connect()
@@ -268,6 +314,9 @@ class FakeHeadset:
         async def open_connection() -> ClientConnection:
             self._reading = asyncio.Event()
             self._reading.set()
+            if self.video:
+                self._video_ops = asyncio.Queue()
+                self._video_tasks = [asyncio.get_running_loop().create_task(self._video_worker())]
             return await ws_connect(self.url, ssl=context, open_timeout=self.timeout, max_size=None, compression=None)
 
         self._start_loop()
@@ -279,6 +328,9 @@ class FakeHeadset:
         self._closed.clear()
         self.close_code, self.close_reason = None, ""
         self._input_seq = 0
+        with self._cond:
+            self._tracks = {}
+            self.offers = []
 
     def connect(self) -> protocol.Welcome:
         """Opens the WebSocket, sends ``hello`` and waits for ``welcome``; then records in the background.
@@ -342,6 +394,9 @@ class FakeHeadset:
         if ws is not None and self.close_code is None:
             self.close_code = ws.close_code
             self.close_reason = ws.close_reason or ""
+        if self._loop is not None and (self._pc is not None or self._video_tasks):
+            with contextlib.suppress(Exception):
+                self._run(self._close_video(), self.timeout)
         self._stop_loop()
         self._closed.set()
         with self._cond:
@@ -470,7 +525,16 @@ class FakeHeadset:
                     self.scene = None
             elif isinstance(msg, protocol.State):
                 self.states.append(msg.frame)
+            elif isinstance(msg, protocol.RtcOffer):
+                self.offers.append(msg.sdp)
             self._cond.notify_all()
+        if self._video_ops is not None:
+            if isinstance(msg, protocol.RtcOffer):
+                sdp = msg.sdp
+                self._video_ops.put_nowait(lambda: self._answer(sdp))
+            elif isinstance(msg, protocol.RtcCandidate):
+                candidate = msg
+                self._video_ops.put_nowait(lambda: self._add_candidate(candidate))
         return reply
 
     def _complete_scene(self, scene_id: int) -> None:
@@ -556,6 +620,154 @@ class FakeHeadset:
             return None
 
         return cast(SceneManifest, self.wait_until(done, timeout))
+
+    # -----------------------------------------------------------------------------------------------------------
+    # video
+    # -----------------------------------------------------------------------------------------------------------
+
+    async def _video_worker(self) -> None:
+        assert self._video_ops is not None
+        while True:
+            op = await self._video_ops.get()
+            try:
+                await op()
+            except Exception as e:  # like the browser: report, keep the connection
+                logger.exception("%s: video signalling failed", self.name)
+                with self._cond:
+                    self.video_errors.append(f"{type(e).__name__}: {e}")
+                    self._cond.notify_all()
+
+    def _peer_connection(self) -> Any:
+        from aiortc import (  # only video needs aiortc
+            RTCConfiguration,
+            RTCPeerConnection,
+        )
+
+        if self._pc is None:
+            pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))  # local network only, like the server
+
+            @pc.on("track")
+            def on_track(track: Any) -> None:
+                mid = next((t.mid for t in pc.getTransceivers() if t.receiver.track is track), None)
+                if mid is None:  # pragma: no cover - aiortc sets the mid before the event
+                    return
+                task = asyncio.get_running_loop().create_task(self._read_track(mid, track))
+                self._video_tasks.append(task)
+
+            self._pc = pc
+        return self._pc
+
+    async def _answer(self, offer: str) -> None:
+        from aiortc import RTCSessionDescription
+
+        pc = self._peer_connection()
+        await pc.setRemoteDescription(RTCSessionDescription(sdp=offer, type="offer"))
+        await pc.setLocalDescription(await pc.createAnswer())
+        sdp = pc.localDescription.sdp
+        candidates: list[str] = []
+        if self.trickle:
+            lines = sdp.splitlines()
+            candidates = [line[2:] for line in lines if line.startswith("a=candidate:")]
+            sdp = "\r\n".join(line for line in lines if not line.startswith(("a=candidate:", "a=end-of-candidates")))
+            sdp += "\r\n"
+        ws = self._require_ws()
+        await ws.send(protocol.encode(protocol.RtcAnswer(sdp=sdp)))
+        if self.trickle:
+            mid = next((t.mid for t in pc.getTransceivers() if t.mid is not None), None)
+            for candidate in candidates:
+                await ws.send(
+                    protocol.encode(protocol.RtcCandidate(candidate=candidate, sdp_mid=mid, sdp_mline_index=0))
+                )
+            await ws.send(protocol.encode(protocol.RtcCandidate(candidate="", sdp_mid=None, sdp_mline_index=None)))
+
+    async def _add_candidate(self, msg: protocol.RtcCandidate) -> None:
+        from aiortc.sdp import candidate_from_sdp
+
+        pc = self._pc
+        if pc is None:
+            return  # candidates before any offer: nothing to add them to
+        if not msg.candidate:
+            await pc.addIceCandidate(None)
+            return
+        text = msg.candidate.split(":", 1)[1] if msg.candidate.startswith("candidate:") else msg.candidate
+        candidate = candidate_from_sdp(text)
+        candidate.sdpMid = msg.sdp_mid
+        candidate.sdpMLineIndex = msg.sdp_mline_index if msg.sdp_mid is not None else 0
+        await pc.addIceCandidate(candidate)
+
+    async def _read_track(self, mid: str, track: Any) -> None:
+        from aiortc.mediastreams import MediaStreamError
+
+        while True:
+            try:
+                frame = await track.recv()
+            except MediaStreamError:
+                return
+            with self._cond:
+                state = self._tracks.setdefault(mid, _Track(mid))
+                state.frames += 1
+                state.frame = frame
+                state.received_at = time.monotonic()
+                self._cond.notify_all()
+
+    async def _close_video(self) -> None:
+        pc, self._pc = self._pc, None
+        if pc is not None:
+            await pc.close()
+        tasks, self._video_tasks = self._video_tasks, []
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._video_ops = None
+
+    def window_mid(self, window: str) -> str | None:
+        """The mid of a window's track, from the newest ``video_windows``."""
+        with self._cond:
+            for w in self.video_windows or ():
+                if w.name == window:
+                    return w.track_id
+        return None
+
+    @property
+    def video_frame_counts(self) -> dict[str, int]:
+        """Frames received per window (by the newest ``video_windows``), on this connection."""
+        with self._cond:
+            windows = {w.track_id: w.name for w in self.video_windows or () if w.track_id is not None}
+            return {windows[mid]: track.frames for mid, track in self._tracks.items() if mid in windows}
+
+    def wait_video_frame(self, window: str, timeout: float | None = None, *, new: bool = True) -> VideoFrameInfo:
+        """Waits for a decoded frame of ``window`` and returns it.
+
+        With ``new`` (the default) the frame must have been received after this call; else the newest frame
+        received so far is returned at once if there is one. Raises ``TimeoutError``.
+        """
+        if not self.video:
+            msg = "this FakeHeadset does not receive video; create it with video=True"
+            raise RuntimeError(msg)
+        deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
+        seen: dict[str, int] = {}
+        if new:
+            with self._cond:
+                seen = {mid: track.frames for mid, track in self._tracks.items()}
+        with self._cond:
+            while True:
+                mid = None
+                for w in self.video_windows or ():
+                    if w.name == window:
+                        mid = w.track_id
+                track = self._tracks.get(mid) if mid is not None else None
+                if track is not None and track.frame is not None and track.frames > seen.get(track.mid, 0):
+                    frame, index, received_at = track.frame, track.frames, track.received_at
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    msg = f"no video frame of window {window!r} received in time"
+                    raise TimeoutError(msg)
+                self._cond.wait(min(remaining, 0.05))
+        image = frame.to_ndarray(format="bgr24")
+        return VideoFrameInfo(
+            window=window, mid=track.mid, image=image, index=index, received_at=received_at, pts=frame.pts
+        )
 
     # -----------------------------------------------------------------------------------------------------------
     # sending
