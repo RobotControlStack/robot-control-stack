@@ -8,6 +8,9 @@ import { parseParams } from "./app/params";
 import { headsetNow } from "./net/clock";
 import { Connection } from "./net/connection";
 import { View } from "./render/view";
+import { AssetCache } from "./scene/asset-cache";
+import { SceneController, sceneStatusText } from "./scene/controller";
+import { decodeTexture } from "./scene/texture-decode";
 import { ShellView } from "./ui/shell";
 import { StaticRobotFrame } from "./xr/robot-frame";
 import type { RobotFrame } from "./xr/robot-frame";
@@ -29,13 +32,15 @@ async function main(): Promise<void> {
   if (root === null) throw new Error("missing #app element");
   const params = parseParams(window.location);
   const xrSupported = await immersiveArSupported();
+  // assets received on any connection of this page; announced in every hello
+  const assetCache = new AssetCache();
   const connection = new Connection({
     url: params.wsUrl,
     hello: () => ({
       device_name: params.deviceName,
       role: params.role,
       xr_available: xrSupported,
-      cached_assets: [],
+      cached_assets: assetCache.ids(),
     }),
     createSocket: (url) => new WebSocket(url),
     timers: {
@@ -91,6 +96,32 @@ async function main(): Promise<void> {
 
   const view = new View(shell.viewport);
   view.setRobotFrame(robotFrame.pose);
+
+  const scene = new SceneController({
+    parent: view.robotRoot,
+    cache: assetCache,
+    decodeTexture: (asset) => decodeTexture(asset),
+    showFloorInXr: params.showFloorInXr,
+  });
+  shell.renderScene(sceneStatusText(scene.status), null);
+  scene.events.on("change", (status) => {
+    shell.renderScene(sceneStatusText(status), status.error);
+    view.requestRender();
+  });
+  scene.events.on("transferError", (error) => {
+    // a server bug (protocol/README.md section 6): keep the old scene, report, close with 4000
+    console.error(`rcs_webxr: scene transfer failed: ${error.message}`);
+    connection.failProtocol(error.message);
+  });
+  scene.events.on("buildError", (error) => {
+    console.error("rcs_webxr: building the scene failed", error);
+  });
+  connection.events.on("message", (msg) => {
+    scene.handle(msg);
+  });
+  connection.events.on("closed", () => {
+    scene.connectionLost();
+  });
   robotFrame.onChange((pose) => {
     view.setRobotFrame(pose);
     view.render();
@@ -98,9 +129,11 @@ async function main(): Promise<void> {
   xrSession = new XrSessionManager(view.renderer, {
     onEntered: () => {
       shell.showMessage("");
+      scene.setXrMode(true);
       app.state.xrEntered();
     },
     onExited: () => {
+      scene.setXrMode(false);
       app.state.xrExited();
       view.resize();
     },

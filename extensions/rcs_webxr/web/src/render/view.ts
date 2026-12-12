@@ -48,6 +48,7 @@ export class View {
   /** node at the robot frame; its children are in RCS axes */
   readonly robotRoot = new THREE.Group();
   readonly #container: HTMLElement;
+  #renderRequested = false;
 
   constructor(container: HTMLElement) {
     this.#container = container;
@@ -66,7 +67,7 @@ export class View {
     this.robotRoot.name = "robot-frame";
     this.robotRoot.add(createAxisMarker());
     this.scene.add(this.robotRoot);
-    this.scene.add(new THREE.AmbientLight(0xffffff, 1));
+    // no lights here: the marker is unlit, and the MuJoCo scene brings its own lights
 
     new ResizeObserver(() => {
       this.resize();
@@ -93,5 +94,15 @@ export class View {
 
   render(): void {
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Renders once on the next animation frame (outside XR; in XR every frame is rendered anyway). */
+  requestRender(): void {
+    if (this.#renderRequested || this.renderer.xr.isPresenting) return;
+    this.#renderRequested = true;
+    requestAnimationFrame(() => {
+      this.#renderRequested = false;
+      if (!this.renderer.xr.isPresenting) this.render();
+    });
   }
 }

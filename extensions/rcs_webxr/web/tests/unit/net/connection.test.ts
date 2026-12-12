@@ -201,6 +201,16 @@ describe("messages", () => {
     ).toThrow(/hello/);
   });
 
+  it("failProtocol closes with 4000, reports the error and reconnects", () => {
+    const socket = h.connect();
+    h.conn.failProtocol("scene 3 ended with 1 of 2 assets missing");
+    expect(socket.closedWith).toEqual({ code: CLOSE_PROTOCOL_ERROR, reason: "invalid_value: scene 3 ended with 1 of 2 assets missing" });
+    expect(h.errors).toEqual(["invalid_value"]);
+    expect(h.conn.state).toBe("waiting");
+    h.conn.failProtocol("again");
+    expect(h.errors).toHaveLength(1);
+  });
+
   it("reports the socket's buffered amount", () => {
     expect(h.conn.bufferedAmount).toBe(0);
     const s = h.connect();

@@ -37,6 +37,7 @@ export class ShellView {
   readonly #xrNote: HTMLElement;
   readonly #message: HTMLElement;
   readonly #warning: HTMLElement;
+  readonly #sceneError: HTMLElement;
   /** the debug section; later commits add rows to it */
   readonly debug: HTMLElement;
   /** container for the 3D view */
@@ -59,6 +60,7 @@ export class ShellView {
       ["xr", "AR session"],
       ["input-rate", "Input rate"],
       ["menu-presses", "Menu presses"],
+      ["scene", "Scene"],
     ] as const) {
       const value = el(doc, "dd", { testId: key, text: "-" });
       table.append(el(doc, "dt", { text: label }), value);
@@ -79,7 +81,9 @@ export class ShellView {
     this.#message = el(doc, "p", { className: "note", testId: "message" });
     this.#warning = el(doc, "p", { className: "warning", testId: "warning" });
     this.#warning.hidden = true;
-    panel.append(this.#xrNote, this.#message, this.#warning);
+    this.#sceneError = el(doc, "p", { className: "warning", testId: "scene-error" });
+    this.#sceneError.hidden = true;
+    panel.append(this.#xrNote, this.#message, this.#warning, this.#sceneError);
 
     // debug panel: controls that will live in the headset (reset pop-up) once that UI exists
     const debug = el(doc, "details", { className: "debug", testId: "debug" });
@@ -117,6 +121,14 @@ export class ShellView {
   showWarning(text: string): void {
     this.#warning.textContent = text;
     this.#warning.hidden = text === "";
+  }
+
+  /** Shows the scene line and the last scene error (empty: none). */
+  renderScene(text: string, error: string | null): void {
+    this.#set("scene", text);
+    const message = error === null ? "" : `Scene error: ${error}`;
+    if (this.#sceneError.textContent !== message) this.#sceneError.textContent = message;
+    this.#sceneError.hidden = error === null;
   }
 
   render(model: ShellModel): void {

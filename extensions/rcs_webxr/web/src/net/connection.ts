@@ -189,6 +189,16 @@ export class Connection {
     return true;
   }
 
+  /**
+   * Closes with 4000 because the server sent something the page cannot use although it decoded, e.g. a scene
+   * transfer that ended with assets missing (protocol/README.md section 6); reconnects as after any protocol
+   * error. A no-op without a socket.
+   */
+  failProtocol(detail: string): void {
+    if (this.#socket === null) return;
+    this.#protocolError(new ProtocolError("invalid_value", detail));
+  }
+
   // -------------------------------------------------------------------------------------------------------
 
   #setState(state: ConnectionState): void {

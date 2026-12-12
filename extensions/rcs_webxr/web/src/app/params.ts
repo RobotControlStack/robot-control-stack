@@ -20,6 +20,17 @@ export interface PageParams {
   readonly wsUrl: string;
   /** why a `?ws=` override was ignored; null when there was none or it was honoured */
   readonly wsWarning: string | null;
+  /**
+   * `?ar_floor=1` draws the scene's floor geoms in AR too. By default they are hidden in AR, where the real
+   * floor shows through passthrough and a drawn one would cover it, and drawn in the desktop viewer.
+   */
+  readonly showFloorInXr: boolean;
+}
+
+const TRUE_VALUES: ReadonlySet<string> = new Set(["1", "true", "yes", "on", "show"]);
+
+function flag(raw: string | null): boolean {
+  return raw !== null && TRUE_VALUES.has(raw.trim().toLowerCase());
 }
 
 export interface LocationLike {
@@ -83,5 +94,6 @@ export function parseParams(location: LocationLike): PageParams {
     role: query.get("role") === "viewer" ? "viewer" : "operator",
     wsUrl: ws.url,
     wsWarning: ws.warning,
+    showFloorInXr: flag(query.get("ar_floor")),
   };
 }

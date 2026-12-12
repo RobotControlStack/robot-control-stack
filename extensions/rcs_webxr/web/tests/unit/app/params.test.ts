@@ -11,6 +11,7 @@ describe("parseParams", () => {
       role: "operator",
       wsUrl: "wss://10.0.0.2:8443/ws",
       wsWarning: null,
+      showFloorInXr: false,
     });
   });
 
@@ -66,6 +67,13 @@ describe("parseParams", () => {
     expect(wsOverrideAllowed(new URL("ws://robot-pc:9000/ws"), page)).toBe(true);
     expect(wsOverrideAllowed(new URL("ws://robot-pc.evil:8443/ws"), page)).toBe(false);
     expect(wsOverrideAllowed(new URL("ws://ROBOT-PC/ws"), page)).toBe(true);
+  });
+
+  it("reads the AR floor flag", () => {
+    expect(parseParams({ ...HTTPS, search: "?ar_floor=1" }).showFloorInXr).toBe(true);
+    expect(parseParams({ ...HTTPS, search: "?ar_floor=Show" }).showFloorInXr).toBe(true);
+    expect(parseParams({ ...HTTPS, search: "?ar_floor=0" }).showFloorInXr).toBe(false);
+    expect(parseParams({ ...HTTPS, search: "?ar_floor" }).showFloorInXr).toBe(false);
   });
 
   it("rejects a non-WebSocket URL", () => {
