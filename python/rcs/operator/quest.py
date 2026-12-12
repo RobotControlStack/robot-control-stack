@@ -242,15 +242,21 @@ class QuestOperator(BaseOperator):
         prev_data = self._prev_data
 
         # === Update Semantic Commands ===
+        reports: list[tuple[bool, str]] = []  # (recording, command) to show in the headset
         with self._cmd_lock:
             if self._rising_edge(input_data, prev_data, self._start_btn):
                 self._commands.record = True
+                reports.append((True, "start"))
 
             if self._rising_edge(input_data, prev_data, self._stop_btn):
                 self._commands.success = True
+                reports.append((False, "success"))  # the env resets, which ends the recording
 
             if self._rising_edge(input_data, prev_data, self._unsuccessful_btn):
                 self._commands.failure = True
+                reports.append((False, "failure"))
+        for recording, command in reports:
+            self._report(recording, command)
 
         # === Update Poses & Grippers ===
         for controller in self.controller_names:
@@ -291,6 +297,20 @@ class QuestOperator(BaseOperator):
                 self._grp_pos[controller] = 1.0 - hand.hand_trigger
 
         self._prev_data = input_data
+
+    def _report(self, recording: bool, command: str) -> None:
+        """Shows the recording state and the command in the headset (status line and vibration).
+
+        Readers without ``report`` (SimPublisher's device, test fakes) are skipped; a failing report never stops
+        the operator thread.
+        """
+        report = getattr(self._reader, "report", None)
+        if not callable(report):
+            return
+        try:
+            report(recording=recording, command=command)
+        except Exception:
+            logger.exception("[Quest Reader] could not report %r to the headset", command)
 
     @staticmethod
     def _rising_edge(data: ControllerData, prev_data: ControllerData | None, button: str) -> bool:

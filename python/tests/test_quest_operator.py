@@ -297,3 +297,60 @@ def test_close_from_the_operator_thread_does_not_deadlock(monkeypatch: pytest.Mo
     assert not operator.is_alive()
     assert reader.disconnects >= 1
     operator.close()  # and again from outside, as TeleopLoop.stop does
+
+
+# --- feedback to the headset ------------------------------------------------------------------------------------
+
+
+class _ReportingReader(_NoReader):
+    def __init__(self, fail: bool = False) -> None:
+        self.reports: list[dict[str, Any]] = []
+        self.fail = fail
+
+    def report(self, **kwargs: Any) -> None:
+        self.reports.append(kwargs)
+        if self.fail:
+            msg = "headset gone"
+            raise RuntimeError(msg)
+
+
+def _operator_with(reader: Any, monkeypatch: pytest.MonkeyPatch) -> QuestOperator:
+    monkeypatch.setattr(quest, "MetaQuest3", lambda _name: reader)
+    return QuestOperator(QuestConfig())
+
+
+def test_commands_are_reported_to_the_headset(monkeypatch: pytest.MonkeyPatch):
+    reader = _ReportingReader()
+    operator = _operator_with(reader, monkeypatch)
+    operator._process(_packet(A=True))
+    operator._process(_packet(A=True))  # held: no second report
+    operator._process(_packet(B=True))
+    operator._process(_packet(Y=True))
+    operator._process(_packet(X=True))  # no command
+    operator._process(_packet(A=True, B=True, Y=True))  # several at once, in this order
+    assert reader.reports == [
+        {"recording": True, "command": "start"},
+        {"recording": False, "command": "success"},
+        {"recording": False, "command": "failure"},
+        {"recording": True, "command": "start"},
+        {"recording": False, "command": "success"},
+        {"recording": False, "command": "failure"},
+    ]
+    cmds = operator.consume_commands()
+    assert cmds.record
+    assert cmds.success
+    assert cmds.failure
+
+
+def test_failing_report_does_not_stop_the_operator(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture):
+    reader = _ReportingReader(fail=True)
+    operator = _operator_with(reader, monkeypatch)
+    operator._process(_packet(A=True))
+    assert operator.consume_commands().record
+    assert "could not report 'start'" in caplog.text
+
+
+def test_reader_without_report_is_fine(unstarted_operator: QuestOperator):
+    assert not hasattr(unstarted_operator._reader, "report")
+    unstarted_operator._process(_packet(B=True))
+    assert unstarted_operator.consume_commands().success

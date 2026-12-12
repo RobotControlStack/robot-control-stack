@@ -8,9 +8,11 @@ import numpy as np
 import pytest
 from rcs.operator import quest
 from rcs.operator.quest import QuestConfig, QuestOperator
+from rcs_webxr import protocol
 from rcs_webxr.server import get_server, shared_server
 from rcs_webxr.testing import FakeHeadset
-from rcs_webxr.xr_device.meta_quest3 import MetaQuest3
+from rcs_webxr.types import Command, StatusInfo
+from rcs_webxr.xr_device.meta_quest3 import COMMAND_HAPTICS, MetaQuest3
 
 
 def wait_until(predicate: Callable[[], Any], timeout: float = 5.0) -> Any:
@@ -21,6 +23,16 @@ def wait_until(predicate: Callable[[], Any], timeout: float = 5.0) -> Any:
             return result
         time.sleep(0.01)
     pytest.fail("condition not met in time")
+
+
+def operator_sees(operator: QuestOperator, button: str, *, pressed: bool) -> Callable[[], bool]:
+    """Whether the operator thread has processed a sample with ``button`` in that state."""
+
+    def check() -> bool:
+        data = operator._prev_data
+        return data is not None and data.buttons.pressed(button) == pressed
+
+    return check
 
 
 @pytest.fixture()
@@ -83,3 +95,40 @@ def test_second_operator_reuses_the_shared_server():
         assert other._reader.server is server
     finally:
         other.close()
+
+
+def test_commands_show_in_the_headset(operator: QuestOperator):
+    """A starts recording, B ends it with success, Y with failure: status line and vibration in the headset."""
+    server = get_server()
+    with FakeHeadset(server) as headset:
+        assert operator._reader.wait_for_connection(5)
+        headset.enter_xr()
+        headset.start_streaming(rate=200)
+        initial = headset.wait_for(protocol.Status).status
+        assert initial == StatusInfo(recording=False, last_command=None, text="")
+        expected: list[Command] = []
+        presses: tuple[tuple[str, bool, Command], ...] = (
+            ("A", True, "start"),
+            ("B", False, "success"),
+            ("Y", False, "failure"),
+        )
+        for button, recording, command in presses:
+            mark = headset.mark()
+            headset.set_buttons(send=False, **{button: True})
+            # hold the button until the operator has seen it (it polls the newest sample, as with a real press)
+            wait_until(operator_sees(operator, button, pressed=True))
+            headset.set_buttons(send=False, **{button: False})
+            wait_until(operator_sees(operator, button, pressed=False))
+            status = headset.wait_for(protocol.Status, since=mark).status
+            assert status == StatusInfo(recording=recording, last_command=command, text="")
+            haptic = headset.wait_for(protocol.Haptic, since=mark).haptic
+            assert haptic == COMMAND_HAPTICS[command]
+            expected.append(command)
+        assert [s.last_command for s in headset.statuses[1:]] == expected
+        assert [h.pulses for h in headset.haptics] == [1, 2, 3]
+        cmds = operator.consume_commands()
+        assert (cmds.record, cmds.success, cmds.failure) == (True, True, True)
+        # a late browser (e.g. a viewer) gets the newest status right after welcome
+        with FakeHeadset(server, role="viewer") as viewer:
+            assert viewer.wait_for(protocol.Status).status.last_command == "failure"
+            assert viewer.haptics == []
