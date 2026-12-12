@@ -89,6 +89,7 @@ jobs:
           - rcs_tilburg_hand
           - rcs_ur5e
           - rcs_usb_cam
+          - rcs_webxr
           - rcs_xarm7
           - rcs_zed
 
@@ -118,6 +119,15 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
+
+      # rcs_webxr builds its browser bundle into the wheel with npm
+      - name: Set up Node 20
+        if: matrix.extension == 'rcs_webxr'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: extensions/rcs_webxr/web/package-lock.json
 
       - name: Build pure Python wheel
         env:
