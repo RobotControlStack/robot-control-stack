@@ -223,8 +223,9 @@ The file names avoid `video*`, which the repository's root `.gitignore` ignores.
   and streams and exits with 0 (the test fails otherwise). It also exits on SIGTERM and when its parent process
   dies (`PR_SET_PDEATHSIG`), and the worker kills any backend left when it exits, so no Python process outlives a
   run.
-- Resources: the FR3 tests are in one file and run one after another, so at most one FR3 backend runs at a
-  time. Certificates, the dataset of the teleop loop and other files go to `<test output dir>/backend-scratch`;
+- Resources: the FR3 tests are in one file, run one after another, and their backends hold a machine-wide
+  lock (`backendOptions.exclusive`, a directory in `tests/fixtures/generated/locks`; a lock of a dead process is
+  taken over), so at most one FR3 backend runs at a time, also with `--repeat-each`. Certificates, the dataset of the teleop loop and other files go to `<test output dir>/backend-scratch`;
   the mesh cache is `tests/fixtures/generated/mesh_cache`. Nothing is written to the home directory.
 
 ### Environment variables
