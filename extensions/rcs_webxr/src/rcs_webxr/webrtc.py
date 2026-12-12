@@ -76,6 +76,7 @@ __all__ = [
     "PeerSession",
     "VideoEncoder",
     "VideoFeed",
+    "as_bgr",
     "codec_preferences",
     "compose_frame",
     "default_stream_config",
@@ -113,8 +114,8 @@ def output_size(width: int, height: int, max_width: int) -> tuple[int, int]:
     return max(2, width - width % 2), max(2, height - height % 2)
 
 
-def _as_bgr(image: Any) -> np.ndarray:
-    """A C-contiguous uint8 copy of a BGR (or gray) image, as (height, width, 3)."""
+def as_bgr(image: Any) -> np.ndarray:
+    """A C-contiguous ``uint8`` copy of a BGR (or gray, or BGRA) image, as ``(height, width, 3)``."""
     array = np.asarray(image)
     if array.ndim == 2:
         array = np.repeat(array[:, :, None], 3, axis=2)
@@ -379,12 +380,17 @@ class VideoFeed:
 
     def update(self, image: Any) -> None:
         """Sets the newest image (BGR, ``uint8``, ``(height, width, 3)``); of a stereo window, both eyes."""
-        bgr = _as_bgr(image)
+        bgr = as_bgr(image)
         self._put((bgr, bgr) if self.stereo else (bgr,))
 
-    def update_pair(self, left: Any, right: Any) -> None:
-        """Sets the newest left and right image of a stereo window (taken at the same instant)."""
-        self._put((_as_bgr(left), _as_bgr(right)))
+    def update_pair(self, left: Any, right: Any, *, copy: bool = True) -> None:
+        """Sets the newest left and right image of a stereo window (taken at the same instant).
+
+        ``copy=False`` takes images that :func:`as_bgr` returned as they are, without another copy.
+        """
+        if copy:
+            left, right = as_bgr(left), as_bgr(right)
+        self._put((left, right))
 
     def _put(self, images: tuple[np.ndarray, ...]) -> None:
         with self._lock:

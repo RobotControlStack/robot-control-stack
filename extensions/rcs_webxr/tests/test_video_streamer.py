@@ -1,5 +1,7 @@
 """VideoStreamerManager and VideoStreamer: SimPublisher's interface on rcs_webxr's camera windows."""
 
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -121,3 +123,171 @@ def test_attaches_to_the_process_wide_server(web_root: Path):
 
 def test_module_exports():
     assert set(video_streamer.__all__) >= {"VideoStreamerManager", "VideoStreamer"}
+
+
+# --- stereo -----------------------------------------------------------------------------------------------------
+
+
+def marked(value: int, width: int = 64, height: int = 48) -> np.ndarray:
+    """An image whose pixels all hold ``value``: identifies the instant it was taken."""
+    return np.full((height, width, 3), value, dtype=np.uint8)
+
+
+def pair_values(server: WebXRServer, window: str) -> tuple[int, int] | None:
+    feed = server.video.feed(window)
+    assert feed is not None
+    current = feed._input
+    if current is None:
+        return None
+    assert len(current.images) == 2
+    left, right = current.images
+    return int(left[0, 0, 0]), int(right[0, 0, 0])
+
+
+@pytest.mark.parametrize(
+    ("topic", "expected"),
+    [
+        ("head_camera_left", ("head", "left")),
+        ("head_camera_right", ("head", "right")),
+        ("head_camera", ("head", "mono")),
+        ("_camera_left", ("_camera_left", "mono")),
+        ("head_left", ("head_left", "mono")),
+    ],
+)
+def test_stream_eye(topic: str, expected: tuple[str, str]):
+    assert video_streamer.stream_eye(topic) == expected
+
+
+def test_left_and_right_topics_form_one_stereo_window(server: WebXRServer):
+    manager = VideoStreamerManager(server=server)
+    left = manager.create_streamer("head_camera_left", 1280, 720)
+    assert (left.window, left.eye) == ("head", "left")
+    [window] = server.video.windows()
+    assert (window.name, window.stereo) == ("head", False)  # one eye so far: mono, showing it
+    left.update_cv_image(marked(1, 1280, 720))
+    feed = server.video.feed("head")
+    assert feed is not None and feed._input is not None and len(feed._input.images) == 1
+
+    right = manager.create_streamer("head_camera_right", 1280, 720)
+    [window] = server.video.windows()
+    assert (window.name, window.stereo, window.width, window.height) == ("head", True, 960, 540)
+    assert right.config is not None and right.config.bitrate == 3_000_000
+    assert left.config == right.config
+    left.update_cv_image(marked(10, 1280, 720))
+    assert pair_values(server, "head") is None  # waits for the right image
+    right.update_cv_image(marked(20, 1280, 720))
+    assert pair_values(server, "head") == (10, 20)
+    # the other order: right first
+    right.update_cv_image(marked(21, 1280, 720))
+    left.update_cv_image(marked(11, 1280, 720))
+    assert pair_values(server, "head") == (11, 21)
+
+
+def test_a_missing_eye_keeps_the_previous_pair(server: WebXRServer, caplog: pytest.LogCaptureFixture):
+    manager = VideoStreamerManager(server=server)
+    left = manager.create_streamer("head_camera_left", 64, 48)
+    right = manager.create_streamer("head_camera_right", 64, 48)
+    left.update_cv_image(marked(1))
+    right.update_cv_image(marked(2))
+    assert pair_values(server, "head") == (1, 2)
+    for value in (3, 5, 7):  # the right camera stalls
+        left.update_cv_image(marked(value))
+        assert pair_values(server, "head") == (1, 2)
+    right.update_cv_image(marked(8))  # pairs with the newest left image only
+    assert pair_values(server, "head") == (7, 8)
+    window = manager._windows["head"]
+    assert (window.pairs, window.unpaired) == (2, 2)
+    assert sum("keeping the previous pair" in r.message for r in caplog.records) == 1
+
+
+def test_a_late_eye_is_not_paired(server: WebXRServer):
+    manager = VideoStreamerManager(server=server, pair_timeout=0.02)
+    left = manager.create_streamer("head_camera_left", 64, 48)
+    right = manager.create_streamer("head_camera_right", 64, 48)
+    left.update_cv_image(marked(1))
+    right.update_cv_image(marked(2))
+    left.update_cv_image(marked(3))
+    time.sleep(0.05)
+    right.update_cv_image(marked(4))  # too late for 3: waits for the next left image instead
+    assert pair_values(server, "head") == (1, 2)
+    left.update_cv_image(marked(5))
+    assert pair_values(server, "head") == (5, 4)
+
+
+def test_pairs_from_two_threads_never_mix_instants(server: WebXRServer):
+    manager = VideoStreamerManager(server=server, pair_timeout=1.0)
+    left = manager.create_streamer("head_camera_left", 64, 48)
+    right = manager.create_streamer("head_camera_right", 64, 48)
+    feed = server.video.feed("head")
+    assert feed is not None
+    seen: set[tuple[int, int]] = set()
+    barrier = threading.Barrier(2)
+
+    def run(streamer: VideoStreamer) -> None:
+        for value in range(1, 120):
+            barrier.wait()
+            streamer.update_cv_image(marked(value))
+
+    threads = [threading.Thread(target=run, args=(s,)) for s in (left, right)]
+    for thread in threads:
+        thread.start()
+    while any(t.is_alive() for t in threads):
+        values = pair_values(server, "head")
+        if values is not None:
+            seen.add(values)
+    for thread in threads:
+        thread.join()
+    seen.add(pair_values(server, "head") or (0, 0))
+    assert seen
+    assert all(a == b for a, b in seen), seen
+
+
+def test_an_eye_that_stops_leaves_a_mono_window(server: WebXRServer):
+    manager = VideoStreamerManager(server=server)
+    left = manager.create_streamer("head_camera_left", 64, 48)
+    right = manager.create_streamer("head_camera_right", 64, 48)
+    left.stop_stream()
+    [window] = server.video.windows()
+    assert (window.name, window.stereo) == ("head", False)
+    right.update_cv_image(marked(9))
+    feed = server.video.feed("head")
+    assert feed is not None and feed._input is not None
+    assert int(feed._input.images[0][0, 0, 0]) == 9
+    assert right.config is not None and right.config.bitrate == 1_500_000
+    right.stop_stream()
+    assert server.video.windows() == ()
+    # and the eyes can come back
+    manager.create_streamer("head_camera_right", 64, 48)
+    manager.create_streamer("head_camera_left", 64, 48)
+    [window] = server.video.windows()
+    assert window.stereo
+
+
+def test_a_third_stream_of_a_stereo_window_gets_its_own_window(server: WebXRServer):
+    manager = VideoStreamerManager(server=server)
+    manager.create_streamer("head_camera_left", 64, 48)
+    manager.create_streamer("head_camera_right", 64, 48)
+    mono = manager.create_streamer("head_camera", 64, 48)
+    assert (mono.window, mono.eye) == ("head_camera", "mono")
+    assert [w.name for w in server.video.windows()] == ["head", "head_camera"]
+
+
+def test_explicit_stereo_streamer(server: WebXRServer):
+    manager = VideoStreamerManager(server=server)
+    stereo = manager.create_stereo_streamer("zed", 1280, 720, max_width=640)
+    assert manager.create_stereo_streamer("zed", 1280, 720) is stereo
+    assert stereo.config is not None
+    assert (stereo.config.stereo, stereo.config.max_width, stereo.config.bitrate) == (True, 640, 3_000_000)
+    [window] = server.video.windows()
+    assert (window.name, window.width, window.height, window.stereo) == ("zed", 640, 360, True)
+    stereo.update_cv_images(marked(4, 1280, 720), marked(5, 1280, 720))
+    assert pair_values(server, "zed") == (4, 5)
+    assert stereo.is_streaming
+    manager.create_streamer("cam_camera", 64, 48)
+    with pytest.raises(ValueError, match="exists"):
+        manager.create_stereo_streamer("cam", 64, 48)
+    manager.stop_all_streams()
+    assert not stereo.is_streaming
+    stereo.stop_stream()  # again: nothing happens
+    stereo.update_cv_images(marked(1), marked(2))  # ignored
+    assert server.video.windows() == ()
