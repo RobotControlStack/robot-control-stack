@@ -122,11 +122,20 @@ and writes `expected.json` with MuJoCo's own world pose (`geom_xpos`/`geom_xmat`
   lights. Regenerate after exporter changes with the repository's virtualenv:
   `.venv/bin/python extensions/rcs_webxr/web/tests/fixtures/generate_scene_fixtures.py small`.
 - `tests/fixtures/generated/fr3-duo/` (ignored, about 38 MB): the FR3 duo scene of the teleop example
-  (`EmptyWorldFR3Duo`, geom groups 1 and 2). The Playwright global setup (`tests/e2e/global-setup.ts`)
-  generates it once, in one process, and again when the generator changes. It uses `$RCS_WEBXR_PYTHON`, else
+  (`EmptyWorldFR3Duo`, geom groups 1 and 2), exported without mesh simplification (`simplify=False`), so the
+  mesh-by-mesh comparison with MuJoCo holds.
+- `tests/fixtures/generated/fr3-duo-simplified/` (ignored): the same scene simplified at the exporter's default
+  triangle budget; its `expected.json` also has the budget (`max_triangles`) and the rendered triangle count
+  the exporter reports (`rendered_triangles`, `rendered_triangles_before`, `budget_met`). The test checks that
+  it loads, that the three.js scene has exactly that many triangles, within the budget, and that the poses
+  match MuJoCo.
+- The Playwright global setup (`tests/e2e/global-setup.ts`) generates both once, in one process, and again
+  when the generator or `FIXTURE_VERSION` in the global setup changes. Simplified meshes are cached by the
+  exporter; the generator and the global setup point that cache (`RCS_WEBXR_MESH_CACHE`) at the ignored
+  `tests/fixtures/generated/mesh_cache/`, so tests never write to `~/.rcs`. It uses `$RCS_WEBXR_PYTHON`, else
   `.venv/bin/python` of the repository, else `python3`, whichever imports `mujoco`, `rcs.envs.configs` and
   `rcs_webxr.scene`. Without such a Python it writes the reason to `generated/fr3-duo.unavailable`, and the
-  FR3 test is skipped with that message.
+  FR3 tests are skipped with that message.
 
 With `?debug=1` the page exposes `window.rcsWebxr.ui` (in-headset panels and rays, see `ui.ts` above) and
 `window.rcsWebxr.scene` (`src/render/debug.ts`): `info()` (scene status,

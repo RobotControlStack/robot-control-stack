@@ -15,6 +15,11 @@
  "mesh_geom_triangles": 8,
  "primitive_geoms": 6,
  "report_triangles": 4,
+ "simplified": false,
+ "max_triangles": null,
+ "rendered_triangles": 8,
+ "rendered_triangles_before": 8,
+ "budget_met": true,
  "moved_bodies": [
   2,
   3,

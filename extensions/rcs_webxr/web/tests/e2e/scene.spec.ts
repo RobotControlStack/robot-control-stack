@@ -280,6 +280,8 @@ test.describe("FR3 duo scene", () => {
     const info = await waitForScene(page, (i) => i.sceneId === fixture.manifest.scene_id, 180_000);
     const loadMs = Date.now() - started;
     const e = fixture.expected;
+    // exported without simplification: the geometric comparison holds mesh by mesh
+    expect(e.simplified).toBe(false);
     expect(info.bodies).toBe(e.bodies);
     expect(info.geoms).toBe(e.geoms);
     // only meshes in this scene: the triangle count is exactly the exporter's
@@ -298,4 +300,36 @@ test.describe("FR3 duo scene", () => {
     await waitForScene(page, (i) => i.appliedSeq === 2);
     await expectGeomPoses(page, e, "moved");
   });
+
+  test("the simplified scene loads within the exporter's triangle budget and matches MuJoCo", async ({ page, server }, testInfo) => {
+    test.setTimeout(240_000);
+    const fixture = fr3Scene("fr3-duo-simplified");
+    if ("unavailable" in fixture) {
+      test.skip(true, `FR3 fixture unavailable: ${fixture.unavailable}`);
+      return;
+    }
+    const e = fixture.expected;
+    expect(e.simplified).toBe(true);
+    expect(e.max_triangles).not.toBeNull();
+    expect(e.budget_met).toBe(true);
+    const conn = await openDebug(page, server);
+    sendScene(conn, fixture);
+    const info = await waitForScene(page, (i) => i.sceneId === fixture.manifest.scene_id, 180_000);
+    expect(info.bodies).toBe(e.bodies);
+    expect(info.geoms).toBe(e.geoms);
+    // the three.js scene's triangles are exactly what the exporter reports as rendered, within its budget
+    expect(info.triangles).toBe(e.rendered_triangles);
+    expect(info.triangles).toBe(e.mesh_geom_triangles);
+    expect(info.triangles).toBeLessThanOrEqual(e.max_triangles ?? 0);
+    expect(info.triangles).toBeLessThan(e.rendered_triangles_before);
+    const drawn = await renderNow(page);
+    const report =
+      `FR3 duo simplified: ${(fixture.bytes / 1e6).toFixed(1)} MB, ${String(info.triangles)} triangles ` +
+      `(budget ${String(e.max_triangles)}, ${String(e.rendered_triangles_before)} before), ` +
+      `${String(drawn.triangles)} drawn in ${String(drawn.calls)} draw calls`;
+    console.log(report);
+    testInfo.annotations.push({ type: "fr3-simplified-load", description: report });
+    await expectGeomPoses(page, e, "initial");
+  });
 });
+

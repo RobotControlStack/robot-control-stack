@@ -14,17 +14,26 @@ Scenes:
 
 * ``small``: a small MJCF with one geom of every type, a textured mesh and three lights (committed output).
 * ``fr3-duo``: the two-arm FR3 scene of the teleop example (``rcs.envs.configs.EmptyWorldFR3Duo``, geom groups
-  1 and 2), about 38 MB; generated on demand by the Playwright global setup, not committed.
+  1 and 2) exported without mesh simplification (``simplify=False``), about 38 MB; generated on demand by the
+  Playwright global setup, not committed.
+* ``fr3-duo-simplified``: the same scene with mesh simplification at the exporter's default triangle budget.
+  ``expected.json`` also holds the budget and the rendered triangle count the exporter reports.
+
+Simplified meshes are cached on disk. The generator keeps that cache under the ignored ``generated/mesh_cache``
+next to this file (``RCS_WEBXR_MESH_CACHE``, unless it is set already), so generating fixtures never writes to
+the home directory.
 
 Run with the worktree's virtualenv (rcs-core, mujoco and rcs_webxr installed)::
 
     .venv/bin/python extensions/rcs_webxr/web/tests/fixtures/generate_scene_fixtures.py small --out DIR
+    .venv/bin/python extensions/rcs_webxr/web/tests/fixtures/generate_scene_fixtures.py fr3-duo fr3-duo-simplified
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import struct
 import tempfile
 from pathlib import Path
@@ -33,13 +42,18 @@ from typing import Any
 import mujoco
 import numpy as np
 from PIL import Image
-
 from rcs_webxr import protocol
 from rcs_webxr.scene import export_scene, pack_state
 from rcs_webxr.types import MeshAsset, SceneManifest, TextureAsset
 
 SMALL_SCENE_ID = 7
 FR3_SCENE_ID = 11
+FR3_SIMPLIFIED_SCENE_ID = 12
+SCENES = ("small", "fr3-duo", "fr3-duo-simplified")
+#: environment variable of the exporter's mesh cache directory (rcs_webxr.mesh_simplify.CACHE_ENV_VAR)
+MESH_CACHE_ENV = "RCS_WEBXR_MESH_CACHE"
+#: the mesh cache of generated fixtures: inside the ignored ``generated`` directory, never in the home directory
+DEFAULT_MESH_CACHE = Path(__file__).resolve().parent / "generated" / "mesh_cache"
 #: geoms of the FR3 scene whose poses are checked (evenly spaced over all geoms)
 FR3_CHECKED_GEOMS = 40
 
@@ -162,15 +176,32 @@ def write_frames(path: Path, frames: list[str | bytes]) -> None:
             f.write(data)
 
 
-def generate(name: str, out: Path) -> dict[str, Any]:
+def mesh_cache_dir() -> Path:
+    """The mesh cache directory: ``$RCS_WEBXR_MESH_CACHE`` (set to the fixtures' own cache if unset)."""
+    os.environ.setdefault(MESH_CACHE_ENV, str(DEFAULT_MESH_CACHE))
+    return Path(os.environ[MESH_CACHE_ENV])
+
+
+def generate(name: str, out: Path, models: dict[str, mujoco.MjModel] | None = None) -> dict[str, Any]:
+    """Writes the fixture ``name`` into ``out / name``; ``models`` caches compiled models between scenes."""
+    models = {} if models is None else models
+    simplify = False
     if name == "small":
         model, groups, scene_id, checked = small_model(), [0, 1, 2], SMALL_SCENE_ID, None
-    elif name == "fr3-duo":
-        model, groups, scene_id, checked = fr3_model(), [1, 2], FR3_SCENE_ID, FR3_CHECKED_GEOMS
+    elif name in ("fr3-duo", "fr3-duo-simplified"):
+        if "fr3" not in models:
+            models["fr3"] = fr3_model()
+        model, groups, checked = models["fr3"], [1, 2], FR3_CHECKED_GEOMS
+        simplify = name == "fr3-duo-simplified"
+        scene_id = FR3_SIMPLIFIED_SCENE_ID if simplify else FR3_SCENE_ID
     else:
         msg = f"unknown scene {name}"
         raise ValueError(msg)
-    export = export_scene(model, visible_geom_groups=groups, scene_id=scene_id, max_triangles=None)
+    if simplify:
+        # the exporter's default triangle budget, with the cache in the fixtures' directory
+        export = export_scene(model, visible_geom_groups=groups, scene_id=scene_id, mesh_cache_dir=mesh_cache_dir())
+    else:
+        export = export_scene(model, visible_geom_groups=groups, scene_id=scene_id, simplify=False, max_triangles=None)
     manifest = export.manifest
     initial = mujoco.MjData(model)
     mujoco.mj_forward(model, initial)
@@ -214,6 +245,11 @@ def generate(name: str, out: Path) -> dict[str, Any]:
         ),
         "primitive_geoms": sum(1 for g in manifest.geoms if g.type != "mesh"),
         "report_triangles": export.report.triangles,
+        "simplified": simplify,
+        "max_triangles": export.report.max_triangles,
+        "rendered_triangles": export.report.rendered_triangles,
+        "rendered_triangles_before": export.report.rendered_triangles_before,
+        "budget_met": export.report.budget_met,
         "moved_bodies": moved_bodies,
         "checked_geoms": [
             {
@@ -233,14 +269,17 @@ def generate(name: str, out: Path) -> dict[str, Any]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("scene", choices=["small", "fr3-duo"])
+    parser.add_argument("scenes", nargs="+", choices=SCENES, metavar="scene", help=f"one of {', '.join(SCENES)}")
     parser.add_argument("--out", type=Path, default=Path(__file__).parent)
     args = parser.parse_args()
-    expected = generate(args.scene, args.out)
-    print(
-        f"{args.scene}: {expected['bodies']} bodies, {expected['geoms']} geoms, {len(expected['assets'])} assets, "
-        f"{expected['report_triangles']} mesh triangles -> {args.out / args.scene}"
-    )
+    models: dict[str, mujoco.MjModel] = {}
+    for scene in args.scenes:
+        expected = generate(scene, args.out, models)
+        print(
+            f"{scene}: {expected['bodies']} bodies, {expected['geoms']} geoms, {len(expected['assets'])} assets, "
+            f"{expected['rendered_triangles']} rendered triangles (budget {expected['max_triangles']}) "
+            f"-> {args.out / scene}"
+        )
 
 
 if __name__ == "__main__":
