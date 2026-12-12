@@ -1,0 +1,11 @@
+{
+  "type": "asset",
+  "asset": {
+    "kind": "texture",
+    "format": "png",
+    "width": 2,
+    "height": 2,
+    "data": {"base64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAHUlEQVR4AQESAO3/AP8AAP8A/wCAAAAA//////8AQ9MIebfhpbcAAAAASUVORK5CYII="},
+    "id": "3cef22174c2a78af6977717fa83149e41881265409d17906cecd4eacf791eb6c"
+  }
+}

@@ -1,0 +1,1 @@
+{"type":"welcome","protocol_version":1,"role":"operator","mode":"simulation","client_id":3,"server_version":"0.7.4","settings":{"host":"0.0.0.0","port":8443,"tls":true,"stale_input_timeout":0.2,"state_rate":60,"ping_interval":1}}

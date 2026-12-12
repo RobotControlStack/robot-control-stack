@@ -1,0 +1,9 @@
+{
+  "type": "state",
+  "frame": {
+    "scene_id": 0,
+    "seq": 0,
+    "sim_time": 0.0,
+    "poses": {"dtype": "float32", "shape": [0, 7], "data": []}
+  }
+}
