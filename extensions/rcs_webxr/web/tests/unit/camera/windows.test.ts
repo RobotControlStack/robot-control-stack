@@ -89,4 +89,26 @@ describe("CameraWindows", () => {
     expect(model.get("wrist")).toMatchObject({ moved: false, scale: 1, pose: { pos: [0.9, 0, 0.9] } });
     expect(new LayoutStore(storage, "pc").names()).toEqual([]);
   });
+
+  it("tracks the signal of windows with a track and summarizes it", () => {
+    const model = new CameraWindows<string>();
+    model.tracks.setWindows([videoWindow("a", "0"), videoWindow("b", "1")]);
+    expect(model.summary).toEqual({ windows: 2, noSignal: 2 });
+    model.tracks.addTrack("0", "t0");
+    let changes = 0;
+    model.events.on("change", () => (changes += 1));
+    model.setSignal("a", "waiting");
+    expect(changes).toBe(0);
+    model.setSignal("a", "ok");
+    expect(model.get("a")?.signal).toBe("ok");
+    expect(model.summary).toEqual({ windows: 2, noSignal: 1 });
+    // a window without a track has no signal, whatever was reported
+    model.setSignal("b", "ok");
+    expect(model.get("b")?.signal).toBe("waiting");
+    // the track goes away: its state is forgotten
+    model.tracks.clearTracks();
+    model.tracks.addTrack("0", "t0");
+    expect(model.get("a")?.signal).toBe("waiting");
+  });
 });
+

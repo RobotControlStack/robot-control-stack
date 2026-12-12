@@ -4,6 +4,7 @@
 import type { ConnectionState, RttInfo } from "../net/connection";
 import type { StatusInfo } from "../protocol/codec";
 import type { VideoLinkState } from "../camera/signalling";
+import type { CameraSummary } from "../camera/windows";
 import type { XrPhase } from "./app-state";
 import type { Role } from "./params";
 
@@ -36,6 +37,8 @@ export interface ShellModel {
   readonly status: StatusInfo | null;
   /** the WebRTC link of the camera windows */
   readonly video: VideoLinkState;
+  /** camera windows, and how many show no picture */
+  readonly cameras: CameraSummary;
 }
 
 const CONNECTION_TEXT: Readonly<Record<ConnectionState, string>> = {
@@ -99,6 +102,19 @@ const VIDEO_TEXT: Readonly<Record<VideoLinkState, string>> = {
 /** The video link in one word: "-" (no video), "connecting", "ok", "interrupted" or "failed". */
 export function videoText(model: Pick<ShellModel, "video">): string {
   return VIDEO_TEXT[model.video];
+}
+
+/**
+ * The video part of the status line: the link and the windows without a picture, e.g. "Video: ok · 2
+ * windows", "Video: ok · 1 of 2 without signal", "Video: failed"; null when there is no video at all.
+ */
+export function videoLine(model: Pick<ShellModel, "video" | "cameras">): string | null {
+  const { windows, noSignal } = model.cameras;
+  if (model.video === "off") return windows === 0 ? null : "Video: not connected";
+  if (model.video !== "connected") return `Video: ${videoText(model)}`;
+  if (windows === 0) return "Video: ok";
+  if (noSignal === 0) return `Video: ok · ${String(windows)} window${windows === 1 ? "" : "s"}`;
+  return `Video: ok · ${String(noSignal)} of ${String(windows)} without signal`;
 }
 
 /** Whether a manual "Reconnect" makes sense (no automatic reconnect follows). */

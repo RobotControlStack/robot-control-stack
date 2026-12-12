@@ -23,6 +23,9 @@ interface WindowInfo {
   width: number;
   scale: number;
   moved: boolean;
+  signal: string;
+  dimmed: boolean;
+  label: boolean;
   pictureLayers: number[];
 }
 
@@ -382,4 +385,25 @@ test.describe("camera windows", () => {
     await expect.poll(async () => (await cameraInfo(page)).windows[0]?.pose.pos).toEqual([1.5, 1, 1.6]);
     expect((await cameraInfo(page)).windows[0]?.scale).toBe(1);
   });
+
+  test("a window without frames for a second is dimmed and says no signal", async ({ page, server }) => {
+    const conn = await openApp(page, server, { debug: "1" });
+    sender = await CameraSender.open(page.context());
+    const peer = await sender.connect(conn, [WRIST]);
+    await waitForFrames(page, "wrist");
+    await expect(page.getByTestId("status-line-video")).toHaveText("Video: ok · 1 window");
+    expect((await cameraInfo(page)).windows[0]).toMatchObject({ signal: "ok", dimmed: false, label: false });
+    await peer.stop("wrist");
+    await expect.poll(async () => (await cameraInfo(page)).windows[0]?.signal, { timeout: 5000 }).toBe("lost");
+    expect((await cameraInfo(page)).windows[0]).toMatchObject({ dimmed: true, label: true });
+    await expect(page.getByTestId("status-line-video")).toHaveText("Video: ok · 1 of 1 without signal");
+    // the picture is drawn darker (the factor applies in linear colour: 0.3 is about half as bright in sRGB)
+    const dim = await probeDesktop(page, "wrist", [[0.75, 0.75]]);
+    expect(dim[0]?.rgba?.[0] ?? 255).toBeLessThan(COLORS.yellow[0] * 0.65);
+    await peer.resume("wrist");
+    await expect.poll(async () => (await cameraInfo(page)).windows[0]?.signal, { timeout: 5000 }).toBe("ok");
+    await expect(page.getByTestId("status-line-video")).toHaveText("Video: ok · 1 window");
+    await expectColors(page, "wrist", QUADRANT_POINTS, QUADRANT_COLORS);
+  });
 });
+

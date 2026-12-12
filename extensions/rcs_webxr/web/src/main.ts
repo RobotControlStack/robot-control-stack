@@ -205,6 +205,9 @@ async function main(): Promise<void> {
   // camera windows: WebRTC video negotiated over the socket; a failure here never affects input or the scene
   // the operator's window layout (pose, scale, shown, convergence) is remembered per server, like the alignment
   const cameraWindows = new CameraWindows<MediaStreamTrack>(new LayoutStore(localStorageOrNull(), serverKey(params.wsUrl)));
+  cameraWindows.events.on("change", () => {
+    app.setCameraSummary(cameraWindows.summary);
+  });
   const cameraSection = new CameraMenuSection(cameraWindows);
   uiController.attachCameras(cameraSection, cameraWindows);
   const videoTracks = cameraWindows.tracks;

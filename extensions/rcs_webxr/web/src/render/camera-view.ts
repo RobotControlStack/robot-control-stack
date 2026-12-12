@@ -13,13 +13,16 @@
 // - A stereo window is two coincident quads sharing one material and texture: the left one on layer 1 (drawn
 //   only by the left-eye camera of an XR session, and by the desktop camera, which enables layer 1), the
 //   right one on layer 2 (right eye), each with the texture coordinates of its half (src/camera/stereo.ts).
+// - A window without frames for a second ("no signal"), or still waiting for its first, is dimmed and says so
+//   in its title bar and on the picture.
 // - Nothing is allocated per frame: `poll` only compares counters; texture coordinates change only on `sync`.
 // - Textures, geometries, materials and video elements are disposed when a window disappears or its track
 //   changes.
 
 import * as THREE from "three";
 
-import { FrameWatch } from "../camera/frame-watch";
+import { FrameWatch, signalNote, signalState } from "../camera/frame-watch";
+import type { SignalState } from "../camera/frame-watch";
 import { BORDER, TITLE_HEIGHT, windowLocalTransform } from "../camera/geometry";
 import { EYE_LAYER, pictureUv, writePlaneUvs } from "../camera/stereo";
 import type { PictureEye } from "../camera/stereo";
@@ -37,6 +40,12 @@ const COLORS = {
   warning: "#ffb020",
   noPicture: 0x30343c,
 };
+/** brightness of a picture without signal */
+const DIM = 0.3;
+/** the "no signal" label on the picture, px and picture widths */
+const LABEL_CANVAS = { width: 512, height: 96 };
+const LABEL_SIZE = { width: 0.6, height: 0.1125 };
+const Z_LABEL = 0.004;
 /** z offsets (in picture widths) that keep the window's layers apart without z-fighting */
 const Z_FRAME = -0.004;
 const Z_TITLE = 0.002;
@@ -138,6 +147,14 @@ export class CameraWindowObject {
   readonly frame: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   readonly title: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   readonly watch = new FrameWatch();
+  /** "no signal" / "waiting for video" on the picture */
+  readonly label: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  readonly #labelCanvas: HTMLCanvasElement;
+  readonly #labelTexture: THREE.CanvasTexture;
+  #labelText = "";
+  /** when the current track arrived (poll clock), null until the first poll with it */
+  #attachedAt: number | null = null;
+  #signal: SignalState = "waiting";
   readonly #titleCanvas: HTMLCanvasElement;
   readonly #titleTexture: THREE.CanvasTexture;
   #titleKey = "";
@@ -170,7 +187,18 @@ export class CameraWindowObject {
       new THREE.MeshBasicMaterial({ map: this.#titleTexture, toneMapped: false, transparent: true }),
     );
     this.title.name = "camera-title";
-    this.group.add(this.frame, ...this.pictures, this.title);
+    this.#labelCanvas = document.createElement("canvas");
+    this.#labelCanvas.width = LABEL_CANVAS.width;
+    this.#labelCanvas.height = LABEL_CANVAS.height;
+    this.#labelTexture = new THREE.CanvasTexture(this.#labelCanvas);
+    this.#labelTexture.colorSpace = THREE.SRGBColorSpace;
+    this.label = new THREE.Mesh(
+      new THREE.PlaneGeometry(LABEL_SIZE.width, LABEL_SIZE.height),
+      new THREE.MeshBasicMaterial({ map: this.#labelTexture, toneMapped: false, transparent: true }),
+    );
+    this.label.name = "camera-signal-label";
+    this.label.position.z = Z_LABEL;
+    this.group.add(this.frame, ...this.pictures, this.title, this.label);
   }
 
   /** Height / width of the picture. */
@@ -205,13 +233,22 @@ export class CameraWindowObject {
       this.title.position.set(0, win.aspect / 2 + BORDER + TITLE_HEIGHT / 2, Z_TITLE);
     }
     if (win.track !== (this.#player?.track ?? null)) this.#setTrack(win.track, container);
-    this.#setTitle(win.name, null);
+    const note = signalNote(win.signal);
+    this.#setTitle(win.name, note);
+    this.#setLabel(note);
+    // dim the picture while it has no signal (only once there is a picture to dim)
+    const material = this.#pictureMaterial;
+    if (material.map !== null) {
+      const brightness = win.signal === "ok" ? 1 : DIM;
+      if (material.color.r !== brightness) material.color.setScalar(brightness);
+    }
   }
 
   /** Checks for a new video frame; returns true if the texture got one. */
   poll(now: number): boolean {
     const player = this.#player;
     if (player === null) return false;
+    this.#attachedAt ??= now;
     const video = player.video;
     // the decoded counter only where frame callbacks are missing or have stalled
     const stalled = !player.hasFrameCallbacks || this.watch.callbacksStalled(now);
@@ -227,10 +264,16 @@ export class CameraWindowObject {
     const material = this.#pictureMaterial;
     if (material.map !== player.texture) {
       material.map = player.texture;
-      material.color.setHex(0xffffff);
+      material.color.setScalar(this.#signal === "ok" ? 1 : DIM);
       material.needsUpdate = true;
     }
     return true;
+  }
+
+  /** The signal at `now` (after `poll`). */
+  signalAt(now: number): SignalState {
+    this.#signal = signalState(this.#player === null ? null : this.#attachedAt, this.watch.lastFrameAt, now);
+    return this.#signal;
   }
 
   /** Highlights the frame while the window can be grabbed or is held ("Arrange windows"). */
@@ -248,6 +291,7 @@ export class CameraWindowObject {
     this.#player?.dispose();
     this.#player = track === null ? null : new TrackPlayer(track, container);
     this.watch.reset();
+    this.#attachedAt = null;
     const material = this.#pictureMaterial;
     material.map = null;
     material.color.setHex(COLORS.noPicture);
@@ -257,6 +301,27 @@ export class CameraWindowObject {
   #setUv(mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>, eye: PictureEye, convergence: number): void {
     const uv = mesh.geometry.getAttribute("uv") as THREE.BufferAttribute;
     if (writePlaneUvs(uv.array, pictureUv(eye, convergence))) uv.needsUpdate = true;
+  }
+
+  #setLabel(text: string | null): void {
+    this.label.visible = text !== null;
+    if (text === null || text === this.#labelText) return;
+    this.#labelText = text;
+    const ctx = this.#labelCanvas.getContext("2d");
+    if (ctx !== null) {
+      const { width, height } = LABEL_CANVAS;
+      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+      ctx.beginPath();
+      ctx.roundRect(0, 0, width, height, 16);
+      ctx.fill();
+      ctx.fillStyle = COLORS.warning;
+      ctx.font = `bold ${String(Math.round(height * 0.5))}px system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, width / 2, height / 2);
+    }
+    this.#labelTexture.needsUpdate = true;
   }
 
   #setTitle(name: string, note: string | null): void {
@@ -277,6 +342,9 @@ export class CameraWindowObject {
       mesh.material.dispose();
     }
     this.#titleTexture.dispose();
+    this.label.geometry.dispose();
+    this.label.material.dispose();
+    this.#labelTexture.dispose();
   }
 }
 
@@ -333,7 +401,15 @@ export class CameraView {
   /** Checks every window for a new video frame (`now` in s); returns true if any texture got one. */
   poll(now: number): boolean {
     let fresh = false;
-    for (const obj of this.#objects.values()) if (obj.poll(now)) fresh = true;
+    for (const obj of this.#objects.values()) {
+      if (obj.poll(now)) fresh = true;
+      const signal = obj.signalAt(now);
+      if (this.#model.get(obj.name)?.signal !== signal && this.#model.get(obj.name)?.track != null) {
+        // the model change re-syncs this window (dimming, labels); render it
+        this.#model.setSignal(obj.name, signal);
+        fresh = true;
+      }
+    }
     return fresh;
   }
 

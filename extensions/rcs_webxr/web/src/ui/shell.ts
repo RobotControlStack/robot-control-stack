@@ -39,7 +39,7 @@ export class ShellView {
   readonly #message: HTMLElement;
   readonly #warning: HTMLElement;
   readonly #sceneError: HTMLElement;
-  readonly #statusLine: Record<"main" | "detail" | "timing" | "warning", HTMLElement>;
+  readonly #statusLine: Record<"main" | "detail" | "timing" | "video" | "warning", HTMLElement>;
   readonly #recordingDot: HTMLElement;
   /** the debug section; later commits add rows to it */
   readonly debug: HTMLElement;
@@ -83,12 +83,14 @@ export class ShellView {
       main: el(doc, "span", { testId: "status-line-main" }),
       detail: el(doc, "span", { testId: "status-line-detail", className: "note" }),
       timing: el(doc, "span", { testId: "status-line-timing", className: "note" }),
+      video: el(doc, "span", { testId: "status-line-video", className: "note" }),
       warning: el(doc, "span", { testId: "status-line-warning", className: "warning" }),
     };
     this.#statusLine.warning.hidden = true;
     const head = el(doc, "div");
     head.append(this.#recordingDot, this.#statusLine.main);
-    line.append(head, this.#statusLine.detail, this.#statusLine.timing, this.#statusLine.warning);
+    this.#statusLine.video.hidden = true;
+    line.append(head, this.#statusLine.detail, this.#statusLine.timing, this.#statusLine.video, this.#statusLine.warning);
     panel.append(line);
 
     const buttons = el(doc, "div", { className: "buttons" });
@@ -159,6 +161,8 @@ export class ShellView {
     for (const key of ["main", "detail", "timing"] as const) {
       if (this.#statusLine[key].textContent !== line[key]) this.#statusLine[key].textContent = line[key];
     }
+    this.#statusLine.video.textContent = line.video ?? "";
+    this.#statusLine.video.hidden = line.video === null;
     this.#statusLine.warning.textContent = line.warning ?? "";
     this.#statusLine.warning.hidden = line.warning === null;
     this.#recordingDot.hidden = !line.recording;

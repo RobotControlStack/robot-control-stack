@@ -12,6 +12,7 @@ import { defaultRow, samePosition } from "./geometry";
 import type { WindowPose } from "./geometry";
 import { LayoutStore, SCALE_LIMITS } from "./layout-store";
 import { clampConvergence } from "./stereo";
+import type { SignalState } from "./frame-watch";
 import { WindowTracks } from "./track-map";
 
 export interface CameraWindow<T> {
@@ -39,6 +40,14 @@ export interface CameraWindow<T> {
   readonly visible: boolean;
   /** stereo windows: horizontal disparity offset, tenths of a percent of the image width */
   readonly convergence: number;
+  /** whether its video delivers frames (src/camera/frame-watch.ts) */
+  readonly signal: SignalState;
+}
+
+/** How many windows there are and how many of them show no picture (waiting or no signal). */
+export interface CameraSummary {
+  readonly windows: number;
+  readonly noSignal: number;
 }
 
 export type CameraWindowsEvents = {
@@ -66,6 +75,7 @@ export class CameraWindows<T> {
   readonly layouts: LayoutStore;
   /** poses and scales of windows being dragged (not stored yet) */
   readonly #dragged = new Map<string, { pose?: WindowPose; scale?: number }>();
+  readonly #signals = new Map<string, SignalState>();
   #list: readonly CameraWindow<T>[] = [];
 
   /** `layouts`: where the operator's layout is kept (default: nowhere, it holds for the page only). */
@@ -83,6 +93,18 @@ export class CameraWindows<T> {
 
   get(name: string): CameraWindow<T> | null {
     return this.#list.find((w) => w.name === name) ?? null;
+  }
+
+  /** Windows and those without a picture, for the status line. */
+  get summary(): CameraSummary {
+    return { windows: this.#list.length, noSignal: this.#list.filter((w) => w.signal !== "ok").length };
+  }
+
+  /** The renderer saw the signal of window `name` change. */
+  setSignal(name: string, signal: SignalState): void {
+    if ((this.#signals.get(name) ?? "waiting") === signal) return;
+    this.#signals.set(name, signal);
+    this.#rebuild();
   }
 
   /** Shows or hides a window (stored). */
@@ -125,6 +147,8 @@ export class CameraWindows<T> {
 
   #rebuild(): void {
     const windows = this.tracks.windows;
+    // a window without a track has no signal to report; forget states of windows that are gone
+    for (const name of [...this.#signals.keys()]) if (this.tracks.trackOf(name) === null) this.#signals.delete(name);
     const placements = serverPlacements(windows);
     this.#list = windows.map((w, i) => {
       const placement = placements[i] ?? { pose: { pos: w.placement.pos, rot: w.placement.rot }, width: w.placement.width };
@@ -146,6 +170,7 @@ export class CameraWindows<T> {
         aspect: w.height / w.width,
         visible: layout.visible,
         convergence: w.stereo ? layout.convergence : 0,
+        signal: this.tracks.trackOf(w.name) === null ? "waiting" : (this.#signals.get(w.name) ?? "waiting"),
       };
     });
     this.events.emit("change", null);

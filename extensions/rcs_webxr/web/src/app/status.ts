@@ -4,7 +4,7 @@
 
 import { textRow } from "../panel/layout";
 import type { PanelRow, PanelSpec } from "../panel/layout";
-import { connectionText, inputRateText, rttText, videoText } from "./model";
+import { connectionText, inputRateText, rttText, videoLine, videoText } from "./model";
 import type { ShellModel } from "./model";
 
 export interface StatusEntry {
@@ -44,13 +44,15 @@ export interface StatusLine {
   readonly detail: string;
   /** round-trip time and input rate */
   readonly timing: string;
+  /** the camera windows' video link and windows without signal; null without video */
+  readonly video: string | null;
   /** the most important problem, or null */
   readonly warning: string | null;
   /** drives the red recording dot */
   readonly recording: boolean;
 }
 
-export interface StatusLineInput extends Pick<ShellModel, "connection" | "rtt" | "inputRate" | "status" | "resetPending"> {
+export interface StatusLineInput extends Pick<ShellModel, "connection" | "rtt" | "inputRate" | "status" | "resetPending" | "video" | "cameras"> {
   /** a warning about the robot frame (anchor tracking lost, restore failed), or null */
   readonly frameWarning: string | null;
 }
@@ -70,11 +72,18 @@ export function statusLine(input: StatusLineInput): StatusLine {
   if (!connected) warning = `${connectionText(input)}: the robot holds`;
   else if (input.resetPending) warning = "Tracking reset: answer the pop-up";
   else if (input.frameWarning !== null) warning = input.frameWarning;
-  return { main, detail: parts.join(" · "), timing, warning, recording };
+  return { main, detail: parts.join(" · "), timing, video: connected ? videoLine(input) : null, warning, recording };
 }
 
 export function sameStatusLine(a: StatusLine, b: StatusLine): boolean {
-  return a.main === b.main && a.detail === b.detail && a.timing === b.timing && a.warning === b.warning && a.recording === b.recording;
+  return (
+    a.main === b.main &&
+    a.detail === b.detail &&
+    a.timing === b.timing &&
+    a.video === b.video &&
+    a.warning === b.warning &&
+    a.recording === b.recording
+  );
 }
 
 /** Width of the status-line panel in canvas pixels. */
@@ -87,6 +96,7 @@ export function statusLineSpec(line: StatusLine): PanelSpec {
     textRow("status-detail", line.detail, "muted"),
     textRow("status-timing", line.timing, "muted"),
   ];
+  if (line.video !== null) rows.push(textRow("status-video", line.video, line.video.includes("without signal") || !line.video.startsWith("Video: ok") ? "warning" : "muted"));
   if (line.warning !== null) rows.push(textRow("status-warning", line.warning, "warning"));
   return { width: STATUS_LINE_WIDTH_PX, rows };
 }

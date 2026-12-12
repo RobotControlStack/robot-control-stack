@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FrameWatch } from "../../../src/camera/frame-watch";
+import { FrameWatch, NO_SIGNAL_AFTER, signalNote, signalState } from "../../../src/camera/frame-watch";
 
 describe("FrameWatch", () => {
   it("reports a new frame when the frame callback fired", () => {
@@ -44,3 +44,21 @@ describe("FrameWatch", () => {
     expect(w.size).toEqual({ width: 0, height: 0 });
   });
 });
+
+describe("signal", () => {
+  it("waits for a track and its first frame, then reports no signal after a second without frames", () => {
+    expect(signalState(null, null, 10)).toBe("waiting");
+    expect(signalState(10, null, 10.5)).toBe("waiting");
+    expect(signalState(10, null, 10 + NO_SIGNAL_AFTER + 0.01)).toBe("lost");
+    expect(signalState(10, 10.2, 11)).toBe("ok");
+    expect(signalState(10, 10.2, 11.21)).toBe("lost");
+    expect(signalState(10, 10.2, 10.6, 0.3)).toBe("lost");
+  });
+
+  it("names the state on the window", () => {
+    expect(signalNote("ok")).toBeNull();
+    expect(signalNote("waiting")).toBe("waiting for video");
+    expect(signalNote("lost")).toBe("no signal");
+  });
+});
+

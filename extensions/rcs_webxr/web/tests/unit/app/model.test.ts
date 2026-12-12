@@ -31,6 +31,7 @@ const BASE: ShellModel = {
   inputRate: null,
   status: null,
   video: "off",
+  cameras: { windows: 0, noSignal: 0 },
 };
 
 describe("shell model", () => {

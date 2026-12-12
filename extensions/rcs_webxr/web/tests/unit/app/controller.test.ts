@@ -29,6 +29,17 @@ describe("AppController shell model", () => {
     expect(changes.map((m) => m.video)).toEqual(["connecting", "connected"]);
   });
 
+  it("shows the camera windows' summary and reports only changes", () => {
+    const { app, changes } = setup("viewer");
+    app.setCameraSummary({ windows: 2, noSignal: 0 });
+    app.setCameraSummary({ windows: 2, noSignal: 0 });
+    app.setCameraSummary({ windows: 2, noSignal: 1 });
+    expect(changes.map((m) => m.cameras)).toEqual([
+      { windows: 2, noSignal: 0 },
+      { windows: 2, noSignal: 1 },
+    ]);
+  });
+
   it("follows the connection through welcome, pong and close", () => {
     const { app, sockets, timers } = setup("viewer");
     app.start();

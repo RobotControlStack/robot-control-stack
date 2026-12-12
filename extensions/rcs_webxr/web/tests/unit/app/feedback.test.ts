@@ -15,6 +15,8 @@ const BASE: StatusLineInput = {
   status: { recording: false, last_command: null, text: "" },
   resetPending: false,
   frameWarning: null,
+  video: "off",
+  cameras: { windows: 0, noSignal: 0 },
 };
 
 describe("statusLine", () => {
@@ -23,6 +25,7 @@ describe("statusLine", () => {
       main: "Connected · not recording",
       detail: "Last: -",
       timing: "RTT 21 ms · 72 Hz",
+      video: null,
       warning: null,
       recording: false,
     });
@@ -30,6 +33,26 @@ describe("statusLine", () => {
     expect(rec).toMatchObject({ main: "Connected · REC", detail: "Last: started · episode 4", recording: true });
     expect(statusLine({ ...BASE, status: { recording: false, last_command: "success", text: "" } }).detail).toBe("Last: saved (success)");
     expect(statusLine({ ...BASE, status: { recording: false, last_command: "failure", text: "" } }).detail).toBe("Last: saved (failure)");
+  });
+
+  it("shows the video link and the windows without signal", () => {
+    const cams = (windows: number, noSignal: number) => ({ windows, noSignal });
+    expect(statusLine({ ...BASE, video: "connected", cameras: cams(2, 0) }).video).toBe("Video: ok · 2 windows");
+    expect(statusLine({ ...BASE, video: "connected", cameras: cams(1, 0) }).video).toBe("Video: ok · 1 window");
+    expect(statusLine({ ...BASE, video: "connected", cameras: cams(2, 1) }).video).toBe("Video: ok · 1 of 2 without signal");
+    expect(statusLine({ ...BASE, video: "connected", cameras: cams(0, 0) }).video).toBe("Video: ok");
+    expect(statusLine({ ...BASE, video: "failed", cameras: cams(2, 2) }).video).toBe("Video: failed");
+    expect(statusLine({ ...BASE, video: "connecting", cameras: cams(1, 1) }).video).toBe("Video: connecting");
+    expect(statusLine({ ...BASE, video: "off", cameras: cams(1, 1) }).video).toBe("Video: not connected");
+    // disconnected: the main line says it all
+    expect(statusLine({ ...BASE, connection: "waiting", video: "failed", cameras: cams(1, 1) }).video).toBeNull();
+    const tone = (video: StatusLineInput["video"], noSignal: number) =>
+      statusLineSpec(statusLine({ ...BASE, video, cameras: cams(2, noSignal) })).rows.flatMap((r) => r.items).find((i) => i.id === "status-video")?.tone;
+    expect(tone("connected", 0)).toBe("muted");
+    expect(tone("connected", 1)).toBe("warning");
+    expect(tone("failed", 0)).toBe("warning");
+    const a = statusLine(BASE);
+    expect(sameStatusLine(a, { ...a, video: "Video: ok" })).toBe(false);
   });
 
   it("puts the most important problem in the warning slot", () => {

@@ -76,3 +76,33 @@ export class FrameWatch {
     this.#height = 0;
   }
 }
+
+/** A window's video: `ok` (frames arrive), `waiting` (no track yet, or the first frame is due), `lost`. */
+export type SignalState = "ok" | "waiting" | "lost";
+
+/** No frame for this long means no signal, s. */
+export const NO_SIGNAL_AFTER = 1;
+
+/**
+ * The signal of a window at `now`: `attachedAt` is when its track arrived (null: no track), `lastFrameAt` the
+ * time of its last frame (null: none yet). A track that delivers no frame within NO_SIGNAL_AFTER s, or stops
+ * delivering frames for that long, has no signal.
+ */
+export function signalState(attachedAt: number | null, lastFrameAt: number | null, now: number, timeout = NO_SIGNAL_AFTER): SignalState {
+  if (attachedAt === null) return "waiting";
+  const since = lastFrameAt ?? attachedAt;
+  if (now - since > timeout) return "lost";
+  return lastFrameAt === null ? "waiting" : "ok";
+}
+
+/** The note a window shows about its signal, or null when frames arrive. */
+export function signalNote(state: SignalState): string | null {
+  switch (state) {
+    case "ok":
+      return null;
+    case "waiting":
+      return "waiting for video";
+    case "lost":
+      return "no signal";
+  }
+}
