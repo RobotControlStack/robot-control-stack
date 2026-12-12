@@ -6,6 +6,15 @@
 // select its half of the picture. The desktop viewer (and a mono XR view) draws layer 1 as well and so shows
 // the left image.
 //
+// Convergence (per stereo window): a horizontal disparity offset that moves the perceived depth of the
+// picture relative to the window surface. The value `c` is an integer in tenths of a percent of one eye's
+// image width, within +-MAX (10 %), default 0. The two images are shifted in opposite directions by half the
+// disparity D = |c| / 1000 each: positive values move the left image's content left and the right image's
+// content right (more uncrossed disparity: the picture recedes behind the window), negative values the other
+// way (it comes forward). To shift without showing stretched edges, each eye shows a crop of its image that is
+// D narrower: [D, 1] or [0, 1 - D] of the image width, and, so the picture keeps its aspect ratio, the middle
+// 1 - D of its height. Mono windows ignore convergence. The desktop viewer shows the left eye's crop.
+//
 // Texture coordinates are those of three.js: u from the left edge, v from the bottom edge (the video texture
 // is flipped on upload, so v = 1 is the top row of the picture).
 
@@ -23,16 +32,44 @@ export interface UvRect {
   readonly v1: number;
 }
 
-/** The part of the texture a quad shows. */
-export function pictureUv(eye: PictureEye): UvRect {
-  switch (eye) {
-    case "mono":
-      return { u0: 0, u1: 1, v0: 0, v1: 1 };
-    case "left":
-      return { u0: 0, u1: 0.5, v0: 0, v1: 1 };
-    case "right":
-      return { u0: 0.5, u1: 1, v0: 0, v1: 1 };
-  }
+/** Convergence range and stepper steps, in tenths of a percent of the image width. */
+export const CONVERGENCE = {
+  max: 100,
+  steps: [-10, -1, 1, 10],
+  default: 0,
+} as const;
+
+/** A convergence value clamped to the range and rounded to a whole step. */
+export function clampConvergence(value: number): number {
+  if (!Number.isFinite(value)) return CONVERGENCE.default;
+  return Math.max(-CONVERGENCE.max, Math.min(CONVERGENCE.max, Math.round(value))) + 0;
+}
+
+/** Readout of a convergence value, e.g. "+1.5 %", "0 %", "-0.3 %". */
+export function convergenceText(value: number): string {
+  if (value === 0) return "0 %";
+  return `${value > 0 ? "+" : "-"}${(Math.abs(value) / 10).toFixed(1)} %`;
+}
+
+/**
+ * The crop of one eye's image (u from its left edge, v from its bottom edge, 0..1) for a convergence value;
+ * the whole image for 0.
+ */
+export function eyeCrop(eye: "left" | "right", convergence: number): UvRect {
+  const c = clampConvergence(convergence);
+  const d = Math.abs(c) / 1000;
+  // positive: the left eye sees the right part of its image (content moves left), the right eye the left part
+  const takeRight = (eye === "left") === c > 0;
+  const u0 = c === 0 ? 0 : takeRight ? d : 0;
+  return { u0, u1: u0 + 1 - d, v0: d / 2, v1: 1 - d / 2 };
+}
+
+/** The part of the texture a quad shows, for a stereo window's `convergence`. */
+export function pictureUv(eye: PictureEye, convergence = 0): UvRect {
+  if (eye === "mono") return { u0: 0, u1: 1, v0: 0, v1: 1 };
+  const crop = eyeCrop(eye, convergence);
+  const base = eye === "left" ? 0 : 0.5;
+  return { u0: base + crop.u0 / 2, u1: base + crop.u1 / 2, v0: crop.v0, v1: crop.v1 };
 }
 
 /**
@@ -44,8 +81,9 @@ export function writePlaneUvs(uv: { length: number; [index: number]: number }, r
   if (uv.length !== values.length) throw new RangeError(`a plane has 4 uv pairs, got ${String(uv.length / 2)}`);
   let changed = false;
   for (let i = 0; i < values.length; i++) {
-    const v = values[i] as number;
-    if (uv[i] !== v) {
+    // compared as float32, the precision of the attribute
+    const v = Math.fround(values[i] as number);
+    if (Math.fround(uv[i] ?? NaN) !== v) {
       uv[i] = v;
       changed = true;
     }

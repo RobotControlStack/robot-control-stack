@@ -152,7 +152,6 @@ export class CameraWindowObject {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.#pictureMaterial);
       mesh.name = eye === "mono" ? "camera-picture" : `camera-picture-${eye}`;
       if (eye !== "mono") mesh.layers.set(EYE_LAYER[eye]);
-      this.#setUv(mesh, eye);
       return mesh;
     });
     this.frame = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: COLORS.frame, toneMapped: false }));
@@ -190,6 +189,10 @@ export class CameraWindowObject {
     this.group.position.set(...t.position);
     this.group.quaternion.set(...t.quaternion);
     this.group.scale.setScalar(win.width);
+    this.group.visible = win.visible;
+    this.pictures.forEach((mesh, i) => {
+      this.#setUv(mesh, this.#eyes[i] ?? "mono", win.convergence);
+    });
     // a stereo window shows one eye's picture: the side-by-side track is twice as wide as the picture
     if (win.aspect !== this.#aspect) {
       this.#aspect = win.aspect;
@@ -242,9 +245,9 @@ export class CameraWindowObject {
     material.needsUpdate = true;
   }
 
-  #setUv(mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>, eye: PictureEye): void {
+  #setUv(mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>, eye: PictureEye, convergence: number): void {
     const uv = mesh.geometry.getAttribute("uv") as THREE.BufferAttribute;
-    if (writePlaneUvs(uv.array, pictureUv(eye))) uv.needsUpdate = true;
+    if (writePlaneUvs(uv.array, pictureUv(eye, convergence))) uv.needsUpdate = true;
   }
 
   #setTitle(name: string, note: string | null): void {

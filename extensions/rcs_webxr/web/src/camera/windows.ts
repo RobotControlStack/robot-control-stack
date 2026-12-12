@@ -1,14 +1,17 @@
 // The camera windows as the app shows them: the server's `video_windows`, the video track of each (by mid,
 // src/camera/track-map.ts) and where each window is. Pure; src/render/camera-view.ts draws the list.
 //
-// Placement: the server's default `placement` (robot frame). Where the server gives several windows the same
-// position (no layout of its own), the browser lays those windows out in its default row
-// (src/camera/geometry.ts) instead of stacking them.
+// Placement: the operator's own layout (src/camera/layout-store.ts: pose, scale, shown, convergence, per
+// window name and server) takes precedence over the server's default `placement` (robot frame). Where the
+// server gives several windows the same position (no layout of its own), the browser lays those windows out
+// in its default row (src/camera/geometry.ts) instead of stacking them.
 
 import type { VideoWindow } from "../protocol/codec";
 import { Emitter } from "../util/emitter";
 import { defaultRow, samePosition } from "./geometry";
 import type { WindowPose } from "./geometry";
+import { LayoutStore, SCALE_LIMITS } from "./layout-store";
+import { clampConvergence } from "./stereo";
 import { WindowTracks } from "./track-map";
 
 export interface CameraWindow<T> {
@@ -24,10 +27,18 @@ export interface CameraWindow<T> {
   readonly track: T | null;
   /** where it is, in the robot frame */
   readonly pose: WindowPose;
-  /** picture width, m */
+  /** the pose comes from the operator's layout, not from the server */
+  readonly moved: boolean;
+  /** picture width, m (the server's width times `scale`) */
   readonly width: number;
+  /** the operator's factor on the server's width */
+  readonly scale: number;
   /** picture height / width (of one eye's image) */
   readonly aspect: number;
+  /** shown (the operator can hide windows) */
+  readonly visible: boolean;
+  /** stereo windows: horizontal disparity offset, tenths of a percent of the image width */
+  readonly convergence: number;
 }
 
 export type CameraWindowsEvents = {
@@ -52,9 +63,14 @@ export function serverPlacements(windows: readonly VideoWindow[]): { pose: Windo
 export class CameraWindows<T> {
   readonly events = new Emitter<CameraWindowsEvents>();
   readonly tracks = new WindowTracks<T>();
+  readonly layouts: LayoutStore;
+  /** poses and scales of windows being dragged (not stored yet) */
+  readonly #dragged = new Map<string, { pose?: WindowPose; scale?: number }>();
   #list: readonly CameraWindow<T>[] = [];
 
-  constructor() {
+  /** `layouts`: where the operator's layout is kept (default: nowhere, it holds for the page only). */
+  constructor(layouts: LayoutStore = new LayoutStore(null, "")) {
+    this.layouts = layouts;
     this.tracks.events.on("change", () => {
       this.#rebuild();
     });
@@ -69,11 +85,53 @@ export class CameraWindows<T> {
     return this.#list.find((w) => w.name === name) ?? null;
   }
 
+  /** Shows or hides a window (stored). */
+  setVisible(name: string, visible: boolean): void {
+    if (this.get(name)?.visible === visible) return;
+    this.layouts.update(name, { visible });
+    this.#rebuild();
+  }
+
+  /** Changes a stereo window's convergence by `delta` (clamped; stored). Returns the new value. */
+  stepConvergence(name: string, delta: number): number {
+    const current = this.layouts.get(name).convergence;
+    const next = clampConvergence(current + delta);
+    if (next !== current) {
+      this.layouts.update(name, { convergence: next });
+      this.#rebuild();
+    }
+    return next;
+  }
+
+  /**
+   * Moves a window to `pose` (robot frame) and/or scales it (clamped). `store` false while it is dragged:
+   * the page shows it at once, the layout is stored when the drag ends (`store` true).
+   */
+  place(name: string, change: { pose?: WindowPose; scale?: number }, store = true): void {
+    const scale = change.scale === undefined ? undefined : clampScale(change.scale);
+    const patch = { ...(change.pose === undefined ? {} : { pose: change.pose }), ...(scale === undefined ? {} : { scale }) };
+    if (store) this.layouts.update(name, patch);
+    else this.#dragged.set(name, { ...(this.#dragged.get(name) ?? {}), ...patch });
+    if (store) this.#dragged.delete(name);
+    this.#rebuild();
+  }
+
+  /** "Reset layout": every window back to the server's placement and size. */
+  resetLayout(): void {
+    this.#dragged.clear();
+    this.layouts.resetPlacements();
+    this.#rebuild();
+  }
+
   #rebuild(): void {
     const windows = this.tracks.windows;
     const placements = serverPlacements(windows);
     this.#list = windows.map((w, i) => {
       const placement = placements[i] ?? { pose: { pos: w.placement.pos, rot: w.placement.rot }, width: w.placement.width };
+      const layout = this.layouts.get(w.name);
+      const dragged = this.#dragged.get(w.name);
+      const pose = dragged?.pose ?? layout.pose;
+      const scale = dragged?.scale ?? layout.scale;
       return {
         name: w.name,
         imageWidth: w.width,
@@ -81,11 +139,20 @@ export class CameraWindows<T> {
         stereo: w.stereo,
         trackId: w.track_id,
         track: this.tracks.trackOf(w.name),
-        pose: placement.pose,
-        width: placement.width,
+        pose: pose ?? placement.pose,
+        moved: pose !== null,
+        width: placement.width * scale,
+        scale,
         aspect: w.height / w.width,
+        visible: layout.visible,
+        convergence: w.stereo ? layout.convergence : 0,
       };
     });
     this.events.emit("change", null);
   }
+}
+
+function clampScale(scale: number): number {
+  if (!Number.isFinite(scale)) return 1;
+  return Math.max(SCALE_LIMITS.min, Math.min(SCALE_LIMITS.max, scale));
 }

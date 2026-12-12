@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { DEFAULT_ROW } from "../../../src/camera/geometry";
+import { LayoutStore } from "../../../src/camera/layout-store";
 import { CameraWindows, serverPlacements } from "../../../src/camera/windows";
+import { MemoryStore } from "../xr/anchors-fake";
 import { videoWindow } from "./fixtures";
 
 describe("CameraWindows", () => {
@@ -39,5 +41,52 @@ describe("CameraWindows", () => {
     expect(placements[1]?.pose.pos[2]).toBe(DEFAULT_ROW.z);
     expect(placements[1]?.width).toBe(0.4);
     expect(placements[2]?.pose.pos).toEqual([0.5, 1, 0.8]);
+  });
+
+  it("applies the stored layout of a window when it appears", () => {
+    const storage = new MemoryStore();
+    const layouts = new LayoutStore(storage, "pc");
+    layouts.update("head", { convergence: 20, visible: false, scale: 2, pose: { pos: [1, 2, 3], rot: [0, 0, 0, 1] } });
+    layouts.update("wrist", { convergence: 20 });
+    const model = new CameraWindows<string>(new LayoutStore(storage, "pc"));
+    model.tracks.setWindows([videoWindow("head", "0", { stereo: true }), videoWindow("wrist", "1")]);
+    expect(model.get("head")).toMatchObject({ convergence: 20, visible: false, scale: 2, width: 0.8, moved: true, pose: { pos: [1, 2, 3] } });
+    // convergence only applies to stereo windows
+    expect(model.get("wrist")).toMatchObject({ convergence: 0, visible: true, scale: 1, moved: false });
+    // both fixtures have the same server position: the second one goes to the default row
+    expect(model.get("wrist")?.pose.pos).not.toEqual([0.9, 0, 0.9]);
+  });
+
+  it("changes convergence and visibility and stores them", () => {
+    const storage = new MemoryStore();
+    const model = new CameraWindows<string>(new LayoutStore(storage, "pc"));
+    model.tracks.setWindows([videoWindow("head", "0", { stereo: true })]);
+    let changes = 0;
+    model.events.on("change", () => (changes += 1));
+    expect(model.stepConvergence("head", 10)).toBe(10);
+    expect(model.stepConvergence("head", 200)).toBe(100);
+    expect(model.stepConvergence("head", 1)).toBe(100);
+    model.setVisible("head", false);
+    model.setVisible("head", false);
+    expect(changes).toBe(3);
+    expect(new LayoutStore(storage, "pc").get("head")).toMatchObject({ convergence: 100, visible: false });
+  });
+
+  it("moves and scales a window, storing the result only when asked", () => {
+    const storage = new MemoryStore();
+    const model = new CameraWindows<string>(new LayoutStore(storage, "pc"));
+    model.tracks.setWindows([videoWindow("wrist", "0")]);
+    const pose = { pos: [0.3, 0.2, 1.1] as const, rot: [0, 0, 0, 1] as const };
+    model.place("wrist", { pose, scale: 9 }, false);
+    expect(model.get("wrist")).toMatchObject({ pose, scale: 4, moved: true });
+    expect(new LayoutStore(storage, "pc").get("wrist").pose).toBeNull();
+    model.place("wrist", { scale: 0.1 }, false);
+    expect(model.get("wrist")).toMatchObject({ pose, scale: 0.25 });
+    model.place("wrist", { pose, scale: Number.NaN });
+    expect(new LayoutStore(storage, "pc").get("wrist")).toMatchObject({ pose, scale: 1 });
+    model.place("wrist", {});
+    model.resetLayout();
+    expect(model.get("wrist")).toMatchObject({ moved: false, scale: 1, pose: { pos: [0.9, 0, 0.9] } });
+    expect(new LayoutStore(storage, "pc").names()).toEqual([]);
   });
 });

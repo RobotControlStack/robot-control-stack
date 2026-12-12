@@ -31,6 +31,8 @@ import { XrSessionManager } from "./xr/session";
 import { webrtcPeerFactory } from "./camera/peer-webrtc";
 import { VideoSignalling } from "./camera/signalling";
 import { CameraWindows } from "./camera/windows";
+import { LayoutStore } from "./camera/layout-store";
+import { CameraMenuSection } from "./camera/menu-section";
 import { createCameraDebug } from "./render/camera-debug";
 import { CameraView } from "./render/camera-view";
 
@@ -201,7 +203,9 @@ async function main(): Promise<void> {
     console.error("rcs_webxr: building the scene failed", error);
   });
   // camera windows: WebRTC video negotiated over the socket; a failure here never affects input or the scene
-  const cameraWindows = new CameraWindows<MediaStreamTrack>();
+  // the operator's window layout (pose, scale, shown, convergence) is remembered per server, like the alignment
+  const cameraWindows = new CameraWindows<MediaStreamTrack>(new LayoutStore(localStorageOrNull(), serverKey(params.wsUrl)));
+  uiController.setCameraWindows(new CameraMenuSection(cameraWindows));
   const videoTracks = cameraWindows.tracks;
   const cameraView = new CameraView(view.robotRoot, document.body, cameraWindows);
   const signalling = new VideoSignalling<MediaStreamTrack>({

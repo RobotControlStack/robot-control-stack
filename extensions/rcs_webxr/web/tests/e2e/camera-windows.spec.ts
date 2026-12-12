@@ -256,4 +256,52 @@ test.describe("camera windows", () => {
         [null, null, null],
       ]);
   });
+
+  test("convergence shifts the eyes' images apart by the expected number of texels and is stored", async ({ page, server, quest }) => {
+    const conn = await openApp(page, server, { debug: "1" });
+    await setStereo(page, true);
+    sender = await CameraSender.open(page.context());
+    const edges: SenderWindow = { ...HEAD, pattern: { kind: "stereo-edges", edge: 0.5 } };
+    await sender.connect(conn, [edges]);
+    await waitForFrames(page, "head");
+    const row = Array.from({ length: 101 }, (_, i) => [i / 100, 0.5] as const);
+    /** where (fraction of the window width) the colour changes from `from` to `to` */
+    const edgeAt = (pixels: Probe[], to: Rgb): number => {
+      const i = pixels.findIndex((p) => near(p.rgba, to, 60));
+      return i < 0 ? Number.NaN : i / 100;
+    };
+    await expect.poll(async () => edgeAt(await probeDesktop(page, "head", row), COLORS.yellow), { timeout: 10_000 }).toBeCloseTo(0.5, 1);
+    const atZero = edgeAt(await probeDesktop(page, "head", row), COLORS.yellow);
+    // +5.0 % with the menu's stepper (the desktop copy of the menu)
+    const plus10 = page.getByTestId("menu.camera-convergence-head-p10");
+    for (let i = 0; i < 5; i++) await plus10.click();
+    await expect(page.getByTestId("menu.camera-convergence-head-value")).toHaveText("+5.0 %");
+    const d = 0.05;
+    const texels = edges.width;
+    const leftDesktop = edgeAt(await probeDesktop(page, "head", row), COLORS.yellow);
+    // the left image's content moves left by d / 2 of the image width: 8 texels of 320
+    expect(Math.abs((leftDesktop - atZero) * (1 - d) * texels + 8)).toBeLessThanOrEqual(2);
+    // in XR the right image moves the other way
+    await enterXr(page, conn);
+    expect(await quest.isPresenting()).toBe(true);
+    let eyes: EyeProbe[] = [];
+    await expect
+      .poll(
+        async () => {
+          eyes = await probeXr(page, "head", row);
+          return eyes.map((e, i) => Number.isFinite(edgeAt(e.pixels, i === 0 ? COLORS.yellow : COLORS.cyan)));
+        },
+        { timeout: 10_000 },
+      )
+      .toEqual([true, true]);
+    const left = edgeAt(eyes[0]?.pixels ?? [], COLORS.yellow);
+    const right = edgeAt(eyes[1]?.pixels ?? [], COLORS.cyan);
+    expect(Math.abs((left - 0.5) * (1 - d) * texels + 8)).toBeLessThanOrEqual(2.5);
+    expect(Math.abs((right - 0.5) * (1 - d) * texels - 8)).toBeLessThanOrEqual(2.5);
+    // stored per server and window name: after a reload the window comes back with its convergence
+    await page.reload();
+    const again = await server.connection(1);
+    await sender.connect(again, [edges]);
+    await expect(page.getByTestId("menu.camera-convergence-head-value")).toHaveText("+5.0 %", { timeout: 10_000 });
+  });
 });
