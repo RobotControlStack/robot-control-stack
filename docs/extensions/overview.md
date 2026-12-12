@@ -47,6 +47,7 @@ RCS comes with several supported extensions:
 - **rcs_tilburg_hand**: Support for the Tilburg Hand (hardware; the simulated hand is in `rcs-core`).
 - **rcs_tacto**: Integration with the Tacto tactile sensor simulator.
 - **rcs_robotiq2f85**: Integration with the Robotiq 2F-85 Gripper.
+- **rcs_webxr**: Teleoperation with a Meta Quest 3 through its web browser (WebXR); see [rcs_webxr](rcs_webxr.md).
 
 ## Creating Extensions
 
