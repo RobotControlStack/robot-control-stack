@@ -2,6 +2,7 @@
 // and pure functions that turn it into text and button states. The DOM layer only renders this.
 
 import type { ConnectionState, RttInfo } from "../net/connection";
+import type { XrPhase } from "./app-state";
 import type { Role } from "./params";
 
 export type Mode = "simulation" | "hardware";
@@ -20,6 +21,11 @@ export interface ShellModel {
   readonly rtt: RttInfo | null;
   /** text describing the last close (code and reason); null before the first close */
   readonly lastClose: string | null;
+  /** the immersive session */
+  readonly xr: XrPhase;
+  readonly menuOpen: boolean;
+  /** a tracking reset waits for acknowledgement */
+  readonly resetPending: boolean;
 }
 
 const CONNECTION_TEXT: Readonly<Record<ConnectionState, string>> = {
@@ -50,9 +56,21 @@ export function rttText(model: Pick<ShellModel, "rtt">): string {
   return `${(model.rtt.rtt * 1000).toFixed(0)} ms`;
 }
 
-/** Whether "Enter AR" is possible: immersive-ar supported, connected and granted the operator role. */
-export function canEnterXr(model: Pick<ShellModel, "xrSupported" | "connection" | "role">): boolean {
-  return model.xrSupported && model.connection === "connected" && model.role === "operator";
+/**
+ * Whether "Enter AR" is possible: immersive-ar supported, connected, granted the operator role and not in a
+ * session already.
+ */
+export function canEnterXr(model: Pick<ShellModel, "xrSupported" | "connection" | "role" | "xr">): boolean {
+  return model.xrSupported && model.connection === "connected" && model.role === "operator" && model.xr === "none";
+}
+
+/** XR session state in words. */
+export function xrText(model: Pick<ShellModel, "xr" | "menuOpen" | "resetPending">): string {
+  if (model.xr === "none") return "not in AR";
+  const parts: string[] = [model.xr === "visible" ? "in AR" : "in AR, hidden"];
+  if (model.menuOpen) parts.push("menu open");
+  if (model.resetPending) parts.push("tracking reset pending");
+  return parts.join(", ");
 }
 
 /** Whether a manual "Reconnect" makes sense (no automatic reconnect follows). */

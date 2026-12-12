@@ -1,13 +1,17 @@
-// Entry point: reads the page parameters, checks WebXR support, and wires the app controller to the DOM
-// and to a browser WebSocket.
+// Entry point: reads the page parameters, checks WebXR support, and wires the app controller to the DOM,
+// a browser WebSocket, the three.js view and the WebXR session.
 
 import "./style.css";
 
 import { AppController } from "./app/controller";
 import { parseParams } from "./app/params";
-import { Connection } from "./net/connection";
 import { headsetNow } from "./net/clock";
+import { Connection } from "./net/connection";
+import { View } from "./render/view";
 import { ShellView } from "./ui/shell";
+import { StaticRobotFrame } from "./xr/robot-frame";
+import type { RobotFrame } from "./xr/robot-frame";
+import { XrSessionManager } from "./xr/session";
 
 async function immersiveArSupported(): Promise<boolean> {
   const xr = navigator.xr;
@@ -45,19 +49,64 @@ async function main(): Promise<void> {
     },
     now: headsetNow,
   });
-  const app = new AppController({ params, xrSupported, connection });
-  const view = new ShellView(root, {
+  const robotFrame: RobotFrame = new StaticRobotFrame();
+  const app = new AppController({ params, xrSupported, connection, robotFrame, now: headsetNow });
+
+  let xrSession: XrSessionManager | null = null;
+  const shell = new ShellView(root, {
     enterXr: () => {
-      // the immersive-ar session is added in the XR layer
+      xrSession?.enter().catch((err: unknown) => {
+        shell.showMessage(`Could not start AR: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    },
+    exitXr: () => {
+      void xrSession?.exit();
     },
     reconnect: () => {
       connection.reconnect();
     },
+    acknowledgeReset: (answer) => {
+      app.acknowledgeReset(answer);
+    },
   });
-  view.render(app.model);
+  shell.render(app.model);
   app.events.on("change", (model) => {
-    view.render(model);
+    shell.render(model);
   });
+  app.events.on("sendError", (err) => {
+    console.error("rcs_webxr: message not sent", err);
+  });
+
+  const view = new View(shell.viewport);
+  view.setRobotFrame(robotFrame.pose);
+  robotFrame.onChange((pose) => {
+    view.setRobotFrame(pose);
+    view.render();
+  });
+  xrSession = new XrSessionManager(view.renderer, {
+    onEntered: () => {
+      shell.showMessage("");
+      app.state.xrEntered();
+    },
+    onExited: () => {
+      app.state.xrExited();
+      view.resize();
+    },
+    onVisibility: (state) => {
+      app.state.setVisibility(state);
+    },
+    onReset: () => {
+      app.state.trackingReset();
+    },
+    onFrame: (_time, frame, referenceSpace) => {
+      robotFrame.update(frame, referenceSpace);
+      view.setRobotFrame(robotFrame.pose);
+      view.render();
+    },
+  });
+
+  // small hook for debugging in the browser console and for the end-to-end tests
+  Object.assign(window, { rcsWebxr: { app, acknowledgeReset: app.acknowledgeReset.bind(app) } });
   window.addEventListener("pagehide", () => {
     connection.stop();
   });

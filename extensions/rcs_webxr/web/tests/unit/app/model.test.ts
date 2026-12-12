@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { canEnterXr, canReconnect, closeText, connectionText, roleText, rttText } from "../../../src/app/model";
+import { canEnterXr, canReconnect, closeText, connectionText, roleText, rttText, xrText } from "../../../src/app/model";
 import type { ShellModel } from "../../../src/app/model";
 
 const BASE: ShellModel = {
@@ -14,6 +14,9 @@ const BASE: ShellModel = {
   clientId: 1,
   rtt: null,
   lastClose: null,
+  xr: "none",
+  menuOpen: false,
+  resetPending: false,
 };
 
 describe("shell model", () => {
@@ -22,6 +25,7 @@ describe("shell model", () => {
     expect(canEnterXr({ ...BASE, xrSupported: false })).toBe(false);
     expect(canEnterXr({ ...BASE, role: "viewer" })).toBe(false);
     expect(canEnterXr({ ...BASE, role: null, connection: "waiting" })).toBe(false);
+    expect(canEnterXr({ ...BASE, xr: "visible" })).toBe(false);
   });
 
   it("offers a manual reconnect only where no automatic one follows", () => {
@@ -41,5 +45,10 @@ describe("shell model", () => {
     expect(rttText({ rtt: { rtt: 0.0234, offset: 3 } })).toBe("23 ms");
     expect(closeText(4002, "replaced")).toBe("4002 replaced");
     expect(closeText(1006, "")).toBe("1006");
+    expect(xrText(BASE)).toBe("not in AR");
+    expect(xrText({ xr: "visible", menuOpen: false, resetPending: false })).toBe("in AR");
+    expect(xrText({ xr: "hidden", menuOpen: true, resetPending: true })).toBe(
+      "in AR, hidden, menu open, tracking reset pending",
+    );
   });
 });

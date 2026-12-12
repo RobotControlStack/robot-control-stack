@@ -1,13 +1,17 @@
 // DOM layer of the page: status panel and buttons. It only renders ShellModel and forwards clicks; all
 // decisions are made in app/model.ts and app/controller.ts.
 
-import { canEnterXr, canReconnect, connectionText, roleText, rttText } from "../app/model";
+import type { ResetAnswer } from "../app/app-state";
+import { canEnterXr, canReconnect, connectionText, roleText, rttText, xrText } from "../app/model";
 import type { ShellModel } from "../app/model";
 import { APP_TITLE } from "../title";
 
 export interface ShellActions {
   readonly enterXr: () => void;
+  readonly exitXr: () => void;
   readonly reconnect: () => void;
+  /** answers the tracking-reset pop-up (debug panel until the in-headset pop-up exists) */
+  readonly acknowledgeReset: (answer: ResetAnswer) => void;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -26,8 +30,14 @@ export class ShellView {
   readonly root: HTMLElement;
   readonly #fields = new Map<string, HTMLElement>();
   readonly #enterXr: HTMLButtonElement;
+  readonly #exitXr: HTMLButtonElement;
   readonly #reconnect: HTMLButtonElement;
+  readonly #ackFrameOk: HTMLButtonElement;
+  readonly #ackRealign: HTMLButtonElement;
   readonly #xrNote: HTMLElement;
+  readonly #message: HTMLElement;
+  /** the debug section; later commits add rows to it */
+  readonly debug: HTMLElement;
   /** container for the 3D view */
   readonly viewport: HTMLElement;
 
@@ -45,6 +55,7 @@ export class ShellView {
       ["rtt", "Round trip"],
       ["server", "Server"],
       ["close", "Last close"],
+      ["xr", "AR session"],
     ] as const) {
       const value = el(doc, "dd", { testId: key, text: "-" });
       table.append(el(doc, "dt", { text: label }), value);
@@ -55,12 +66,33 @@ export class ShellView {
     const buttons = el(doc, "div", { className: "buttons" });
     this.#enterXr = el(doc, "button", { text: "Enter AR", testId: "enter-xr" });
     this.#enterXr.addEventListener("click", actions.enterXr);
+    this.#exitXr = el(doc, "button", { text: "Exit AR", testId: "exit-xr" });
+    this.#exitXr.addEventListener("click", actions.exitXr);
     this.#reconnect = el(doc, "button", { text: "Reconnect", testId: "reconnect" });
     this.#reconnect.addEventListener("click", actions.reconnect);
-    buttons.append(this.#enterXr, this.#reconnect);
+    buttons.append(this.#enterXr, this.#exitXr, this.#reconnect);
     panel.append(buttons);
     this.#xrNote = el(doc, "p", { className: "note", testId: "xr-note" });
-    panel.append(this.#xrNote);
+    this.#message = el(doc, "p", { className: "note", testId: "message" });
+    panel.append(this.#xrNote, this.#message);
+
+    // debug panel: controls that will live in the headset (reset pop-up) once that UI exists
+    const debug = el(doc, "details", { className: "debug", testId: "debug" });
+    debug.open = true;
+    debug.append(el(doc, "summary", { text: "Debug" }));
+    const reset = el(doc, "div", { className: "buttons" });
+    this.#ackFrameOk = el(doc, "button", { text: "Reset: frame is still correct", testId: "ack-frame-ok" });
+    this.#ackFrameOk.addEventListener("click", () => {
+      actions.acknowledgeReset("frame_ok");
+    });
+    this.#ackRealign = el(doc, "button", { text: "Reset: realign now", testId: "ack-realign" });
+    this.#ackRealign.addEventListener("click", () => {
+      actions.acknowledgeReset("realign");
+    });
+    reset.append(this.#ackFrameOk, this.#ackRealign);
+    debug.append(reset);
+    this.debug = debug;
+    panel.append(debug);
 
     this.viewport = el(doc, "div", { className: "viewport", testId: "viewport" });
     root.replaceChildren(panel, this.viewport);
@@ -69,6 +101,11 @@ export class ShellView {
   #set(key: string, text: string): void {
     const node = this.#fields.get(key);
     if (node !== undefined && node.textContent !== text) node.textContent = text;
+  }
+
+  /** Shows a one-line message, e.g. an error from requesting the XR session. */
+  showMessage(text: string): void {
+    this.#message.textContent = text;
   }
 
   render(model: ShellModel): void {
@@ -80,8 +117,13 @@ export class ShellView {
     this.#set("rtt", rttText(model));
     this.#set("server", model.serverVersion === null ? "-" : `${model.serverVersion} (client ${String(model.clientId)})`);
     this.#set("close", model.lastClose ?? "-");
+    this.#set("xr", xrText(model));
+    this.root.dataset.xr = model.xr;
     this.#enterXr.disabled = !canEnterXr(model);
+    this.#exitXr.disabled = model.xr === "none";
     this.#reconnect.hidden = !canReconnect(model);
+    this.#ackFrameOk.disabled = !model.resetPending;
+    this.#ackRealign.disabled = !model.resetPending;
     this.#xrNote.textContent = model.xrSupported
       ? ""
       : "This browser does not support immersive AR; the page runs as a viewer.";
