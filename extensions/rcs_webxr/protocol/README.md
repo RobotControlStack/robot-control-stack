@@ -413,7 +413,45 @@ effect on control.
   candidates. When windows are added or removed, the server sends a new offer and then the new
   `video_windows`. The messages are typed "both ways" so that a later version can let the browser offer.
 
-## 10. Field reference
+## 10. Using the codecs
+
+Python (server side):
+
+```python
+from rcs_webxr import protocol
+
+msg = protocol.decode(frame, direction="to_server")  # frame: str (text) or bytes (binary)
+if isinstance(msg, protocol.Input):
+    data = msg.to_controller_data()                   # rcs.operator.controller_data.ControllerData
+await ws.send(protocol.encode(protocol.Status(status=StatusInfo(recording=True, last_command="start", text=""))))
+```
+
+Invalid frames raise `protocol.ProtocolError` (`.code`, `.detail`); a version mismatch raises its subclass
+`ProtocolVersionError` (`.remote_version`). Constructing a dataclass with invalid values raises
+`ProtocolError` as well (it is a `ValueError`), so an invalid message cannot be built or sent. The example
+messages behind the golden fixtures are in `rcs_webxr._examples`.
+
+TypeScript (browser side), `web/src/protocol/codec.ts`:
+
+```ts
+import { decode, encode, ProtocolError } from "./protocol/codec";
+
+ws.binaryType = "arraybuffer";
+ws.onmessage = (ev) => {
+  const msg = decode(ev.data as string | ArrayBuffer, { direction: "to_browser" });
+  switch (msg.type) {
+    case "state": applyPoses(msg.frame.poses); break; // Float32Array view, 7 values per body
+    // ...
+  }
+};
+ws.send(encode({ type: "ping", seq: 1, time: (performance.timeOrigin + performance.now()) / 1000 }));
+```
+
+`decode` returns plain readonly objects typed by `generated.ts` (`Message`, `ToBrowserMessage`, ...); typed
+arrays are views on the received buffer. `encode` validates before encoding and returns a `string` (text
+frame) or `Uint8Array` (binary frame). `conventions.ts` has the frame conversions (`webxrPoseInFrame`, ...).
+
+## 11. Field reference
 
 The tables below are generated from the Python dataclasses. "Type" is the JSON type; `[number, number, number]`
 is an array of exactly three numbers; `T[]` is an array of any length up to the limit; a link is a nested
