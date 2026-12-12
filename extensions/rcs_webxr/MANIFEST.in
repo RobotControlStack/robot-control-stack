@@ -1,0 +1,6 @@
+graft web
+prune web/node_modules
+prune web/coverage
+prune web/playwright-report
+prune web/test-results
+prune web/blob-report
