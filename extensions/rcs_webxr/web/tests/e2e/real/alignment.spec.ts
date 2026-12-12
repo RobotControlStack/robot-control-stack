@@ -107,6 +107,13 @@ test.describe("robot frame alignment, seen from Python", () => {
     await backend.settledInput();
     const head = (await backend.controller()).data?.head;
     expectPose([...(head?.pos ?? []), ...(head?.rot ?? [])], rcsPose(target.clone().invert().multiply(matrix([0, 1.6, 0]))));
+
+    // a new connection (e.g. after a server restart) learns the frame again from the page
+    const count = (await alignments(backend)).length;
+    await backend.request("drop_operator", { mode: "abort" });
+    const again = await nextAlignment(backend, count, "manual");
+    expectPose(pose(again), rcsPose(target));
+    expectPose(await rightPose(backend), [0.1, 0, 0, 0, 0, 0, 1]);
   });
 
   test("offset steppers move the frame by 1 mm and 1 degree; Python gets method offset", async ({ page, backend, quest }) => {

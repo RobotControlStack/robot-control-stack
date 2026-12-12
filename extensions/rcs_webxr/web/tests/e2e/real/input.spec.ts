@@ -319,6 +319,35 @@ test.describe("hold rules in Python", () => {
     await expectReleasedOnceThenPulled(backend);
   });
 
+  test("a reconnect while the menu is open or a reset is pending keeps holding (the page replays its state)", async ({ page, backend, quest }) => {
+    await openReal(page, backend);
+    await enterAndSettle(page, backend);
+    await quest.setButton("right", 0, 1);
+    await quest.recenter();
+    await backend.waitForSession("tracking_reset");
+    await quest.setButton("left", 7, 1);
+    await backend.waitForSession("menu_opened");
+    await quest.setButton("left", 7, 0);
+    for (const answer of [null, "frame_ok"] as const) {
+      const sessions = (await backend.events()).sessions.length;
+      await backend.request("drop_operator", { mode: "abort" });
+      await backend.waitForSession("xr_entered", sessions);
+      const replayed = (await backend.events()).sessions.slice(sessions).map((s) => s.event);
+      // a new connection starts without a session; the page tells the server what still applies
+      expect(replayed.slice(0, answer === null ? 3 : 2)).toEqual(answer === null ? ["xr_entered", "menu_opened", "tracking_reset"] : ["xr_entered", "menu_opened"]);
+      await expectHeld(backend, "menu open");
+      if (answer === null) {
+        await clickButton(page, "ack-frame-ok");
+        await backend.waitForSession("reset_acknowledged", sessions);
+      }
+    }
+    await quest.setButton("left", 7, 1);
+    await backend.waitForSession("menu_closed");
+    await quest.setButton("left", 7, 0);
+    await quest.setButton("right", 0, 1);
+    await expectReleasedOnceThenPulled(backend);
+  });
+
   test("stale input (the page's XR loop stops): None after the timeout, released triggers when frames resume", async ({ page, backend, quest }) => {
     await openReal(page, backend);
     await enterAndSettle(page, backend);
