@@ -11,8 +11,10 @@ is installed or imported; the hardware branches of the scripts are not run.
 
 import copy
 import dataclasses
+import functools
 import importlib.util
 import logging
+import os
 import sys
 import threading
 import time
@@ -77,7 +79,11 @@ def configure_for_test(module: ModuleType, dataset: Path) -> None:
         simulation=True,
         display_cameras=False,
     )
-    setattr(module, "config", config)  # noqa: B010
+    module.__dict__["config"] = config
+    if os.environ.get("RCS_WEBXR_TEST_FULL_FR3") != "1":
+        # simplifying the FR3 meshes takes about 25 s on the first export; test_scene_fr3_simplified.py covers it
+        # (opt-in with RCS_WEBXR_TEST_FULL_FR3=1, which also runs it here)
+        module.__dict__["MujocoPublisher"] = functools.partial(module.__dict__["MujocoPublisher"], simplify=False)
 
 
 class StepCounter(gym.Wrapper):
