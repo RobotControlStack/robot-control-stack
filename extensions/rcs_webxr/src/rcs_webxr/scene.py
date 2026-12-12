@@ -54,6 +54,10 @@ channel with any value below 255, else JPEG; images larger than ``max_texture_si
 modulates the texture by the material rgba, as three.js does with ``map`` and ``color``. On primitives the
 browser has to generate texture coordinates itself (``texrepeat``/``texuniform`` as MuJoCo).
 
+**Lights.** Spot, directional and point lights with ``light_pos``/``light_dir`` in their body's frame. Image
+lights are skipped. Lights in a tracking mode (``light_mode`` other than fixed) are exported as if fixed to
+their body (warning).
+
 **State.** :class:`StatePacker` (or :func:`pack_state`) copies ``xpos``/``xquat`` into the float32 ``(nbody,
 7)`` array of a state frame, with the bodies in ``no_tracked_objects`` held at their initial pose.
 """
@@ -73,6 +77,8 @@ from rcs_webxr.types import (
     BodySpec,
     GeomSpec,
     GeomType,
+    LightSpec,
+    LightType,
     MaterialSpec,
     MeshAsset,
     SceneManifest,
@@ -130,6 +136,11 @@ _SIZE_ENTRIES: dict[GeomType, int] = {
     "cylinder": 2,
     "ellipsoid": 3,
     "mesh": 0,
+}
+_LIGHT_TYPES: dict[int, LightType] = {
+    int(mujoco.mjtLightType.mjLIGHT_SPOT): "spot",
+    int(mujoco.mjtLightType.mjLIGHT_DIRECTIONAL): "directional",
+    int(mujoco.mjtLightType.mjLIGHT_POINT): "point",
 }
 _TEXTURE_ROLES = (int(mujoco.mjtTextureRole.mjTEXROLE_RGB), int(mujoco.mjtTextureRole.mjTEXROLE_RGBA))
 
@@ -496,6 +507,40 @@ class _Exporter:
             )
         return out
 
+    def lights(self) -> list[LightSpec]:
+        m = self.model
+        out = []
+        for i in range(m.nlight):
+            name = _name(m, mujoco.mjtObj.mjOBJ_LIGHT, i)
+            label = name or f"light{i}"
+            ltype = _LIGHT_TYPES.get(int(m.light_type[i]))
+            if ltype is None:
+                kind = mujoco.mjtLightType(int(m.light_type[i])).name.removeprefix("mjLIGHT_").lower()
+                _warn(self.warnings, f"light {label!r}: type {kind} is not supported, skipped")
+                _count(self.skipped, f"light {kind}")
+                continue
+            if int(m.light_mode[i]) != int(mujoco.mjtCamLight.mjCAMLIGHT_FIXED):
+                mode = mujoco.mjtCamLight(int(m.light_mode[i])).name.removeprefix("mjCAMLIGHT_").lower()
+                _warn(self.warnings, f"light {label!r}: mode {mode} is exported as fixed to its body")
+            out.append(
+                LightSpec(
+                    name=name,
+                    body=int(m.light_bodyid[i]),
+                    type=ltype,
+                    pos=_vec3(m.light_pos[i]),
+                    dir=_vec3(m.light_dir[i]),
+                    diffuse=_vec3(m.light_diffuse[i]),
+                    ambient=_vec3(m.light_ambient[i]),
+                    specular=_vec3(m.light_specular[i]),
+                    attenuation=_vec3(m.light_attenuation[i]),
+                    cutoff=float(m.light_cutoff[i]),
+                    exponent=float(m.light_exponent[i]),
+                    castshadow=bool(m.light_castshadow[i]),
+                    active=bool(m.light_active[i]),
+                )
+            )
+        return out
+
 
 def body_names(model: mujoco.MjModel) -> tuple[str, ...]:
     """The body names the exporter uses: MuJoCo's, or ``body<id>`` (made unique) for unnamed bodies."""
@@ -549,6 +594,7 @@ def export_scene(
         for b in range(model.nbody)
     )
     geoms = exporter.geoms(frozenset(int(g) for g in visible_geom_groups), hidden, names)
+    lights = exporter.lights()
     manifest = SceneManifest(
         scene_id=scene_id,
         name=_model_name(model),
@@ -557,7 +603,7 @@ def export_scene(
         bodies=bodies,
         geoms=tuple(geoms),
         materials=tuple(exporter.materials),
-        lights=(),
+        lights=tuple(lights),
         assets=tuple(exporter.assets),
     )
     asset_reports = tuple(exporter.asset_reports.values())
@@ -573,7 +619,7 @@ def export_scene(
         bodies=len(bodies),
         geoms=len(geoms),
         materials=len(exporter.materials),
-        lights=0,
+        lights=len(lights),
         assets=asset_reports,
         skipped=dict(exporter.skipped),
         warnings=tuple(exporter.warnings),
