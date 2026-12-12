@@ -18,7 +18,7 @@ import type { ResetAnswer, SessionChange } from "./app-state";
 import { closeText } from "./model";
 import type { ShellModel } from "./model";
 import type { PageParams } from "./params";
-import type { Input } from "../protocol/codec";
+import type { HapticCommand, Input } from "../protocol/codec";
 import type { AlignmentEvent } from "../xr/aligned-frame";
 
 export interface AppControllerOptions {
@@ -43,6 +43,8 @@ export type AppEvents = {
   change: ShellModel;
   /** sending a message failed (a bug: the message was invalid) */
   sendError: Error;
+  /** the server asked for a controller vibration */
+  haptic: HapticCommand;
 };
 
 export class AppController {
@@ -106,6 +108,7 @@ export class AppController {
     });
     conn.on("message", (msg) => {
       if (msg.type === "status") this.#update({ status: msg.status });
+      else if (msg.type === "haptic") this.events.emit("haptic", msg.haptic);
     });
     conn.on("closed", (info) => {
       this.#update({

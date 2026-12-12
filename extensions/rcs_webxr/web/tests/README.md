@@ -62,6 +62,8 @@ foreign-host page is served through `page.route` under the name `robot-pc.test`.
   `setConnected`, `setEmulatedPosition`, `recenter` (fires the reference-space `reset`), `setVisibility`,
   `gripOffset` (IWER's grip offset matrix, to compute expected grip poses), `aimAt(hand, position, target)`
   (points a controller's ray, which in IWER is the controller pose's -z axis, at a world point); `lookQuat`.
+- `quest.hapticPulses()`: every pulse the page started on the emulated controllers' haptic actuators
+  (`installQuest` wraps `hapticActuators[0].pulse`, as IWER only keeps the last one).
 - Quest options (`test.use({ questOptions: { ... } })`): `anchors: false` removes the WebXR `anchors` feature
   from the emulated headset; `persistentAnchors: false` removes `XRSession.restorePersistentAnchor` and
   `deletePersistentAnchor` (a private window). IWER 2.9 implements anchors and persistent handles itself,

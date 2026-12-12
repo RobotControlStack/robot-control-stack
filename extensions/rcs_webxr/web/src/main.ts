@@ -22,7 +22,11 @@ import { ShellView } from "./ui/shell";
 import { AlignedRobotFrame } from "./xr/aligned-frame";
 import { AlignmentStore, serverKey } from "./xr/alignment-store";
 import { webxrAnchorApi } from "./xr/anchors-webxr";
+import { selectControllers } from "./xr/gamepad";
+import { HapticPlayer } from "./xr/haptics";
+import type { HapticGamepadLike } from "./xr/haptics";
 import { sampleFrame } from "./xr/sample";
+import type { XrInputSourceLike } from "./xr/sample";
 import { XrSessionManager } from "./xr/session";
 
 async function immersiveArSupported(): Promise<boolean> {
@@ -189,6 +193,21 @@ async function main(): Promise<void> {
     view.setRobotFrame(pose);
     view.requestRender();
   });
+  // controller vibration: the gamepads of the newest XR frame; nothing outside a session
+  let xrSources: readonly XrInputSourceLike[] = [];
+  const haptics = new HapticPlayer(
+    (hand) => (selectControllers(xrSources)[hand]?.gamepad ?? null) as HapticGamepadLike | null,
+    {
+      setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimeout: (id) => {
+        window.clearTimeout(id as number);
+      },
+    },
+  );
+  app.events.on("haptic", (cmd) => {
+    haptics.play(cmd);
+  });
+
   xrSession = new XrSessionManager(view.renderer, {
     onEntered: (session) => {
       shell.showMessage("");
@@ -199,6 +218,8 @@ async function main(): Promise<void> {
       robotFrame.sessionStarted(webxrAnchorApi(session));
     },
     onExited: () => {
+      xrSources = [];
+      haptics.cancelAll();
       uiView.hide();
       feedbackView.hide();
       scene.setXrMode(false);
@@ -215,6 +236,7 @@ async function main(): Promise<void> {
     onFrame: (time, frame, referenceSpace) => {
       robotFrame.update(frame, referenceSpace);
       const sample = sampleFrame(frame, referenceSpace, time);
+      xrSources = sample.sources;
       app.onXrFrame(sample);
       uiController.onXrFrame(sample, headsetSeconds(performance.timeOrigin, time));
       uiView.sync();

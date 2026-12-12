@@ -82,6 +82,21 @@ export async function installQuest(page: Page, options: QuestOptions = {}): Prom
       const grip = anyDevice.controllers[hand]?.inputSource.gripSpace[spaceKey];
       if (grip !== undefined) grip.emulated = false;
     }
+    // record every haptic pulse (IWER's actuator only remembers the last one)
+    const pulses: { hand: string; value: number; duration: number; time: number }[] = [];
+    (globalThis as unknown as { __hapticPulses: typeof pulses }).__hapticPulses = pulses;
+    const inputs = device as unknown as {
+      controllers: Record<string, { inputSource: { gamepad: { hapticActuators: { pulse(v: number, d: number): Promise<boolean> }[] } } }>;
+    };
+    for (const hand of ["left", "right"]) {
+      const actuator = inputs.controllers[hand]?.inputSource.gamepad.hapticActuators[0];
+      if (actuator === undefined) continue;
+      const pulse = actuator.pulse.bind(actuator);
+      actuator.pulse = (value, duration) => {
+        pulses.push({ hand, value, duration, time: performance.now() });
+        return pulse(value, duration);
+      };
+    }
   }, options);
 }
 
@@ -187,6 +202,13 @@ export class Quest {
         .IWER;
       return Array.from(iwer.metaQuestTouchPlus.layout[h]?.gripOffsetMatrix ?? []);
     }, hand);
+  }
+
+  /** Every haptic pulse the page started so far: hand, value, duration (ms) and time (ms, page clock). */
+  async hapticPulses(): Promise<{ hand: Hand; value: number; duration: number; time: number }[]> {
+    return this.page.evaluate(
+      () => (window as unknown as { __hapticPulses: { hand: Hand; value: number; duration: number; time: number }[] }).__hapticPulses,
+    );
   }
 
   async isPresenting(): Promise<boolean> {

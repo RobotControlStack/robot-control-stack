@@ -338,3 +338,19 @@ describe("AppController alignment", () => {
     expect(s.messagesOf("alignment")).toHaveLength(3);
   });
 });
+
+describe("AppController feedback messages", () => {
+  it("keeps the last status, clears it on close, and forwards haptic commands", () => {
+    const { app, connect } = setup();
+    const s = connect();
+    const haptics: unknown[] = [];
+    app.events.on("haptic", (h) => haptics.push(h));
+    s.receive({ type: "status", status: { recording: true, last_command: "start", text: "ep 1" } });
+    expect(app.model.status).toEqual({ recording: true, last_command: "start", text: "ep 1" });
+    const cmd = { hand: "both" as const, strength: 1, duration: 0.1, pulses: 2, gap: 0.05 };
+    s.receive({ type: "haptic", haptic: cmd });
+    expect(haptics).toEqual([cmd]);
+    s.serverClose(1006);
+    expect(app.model.status).toBeNull();
+  });
+});

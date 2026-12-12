@@ -83,3 +83,40 @@ test.describe("status line and recording indicator", () => {
     await expect(page.getByTestId("status-line-warning")).toContainText("the robot holds");
   });
 });
+
+test.describe("controller vibration", () => {
+  test("haptic commands pulse the emulated controllers' actuators in a train", async ({ page, server, quest }) => {
+    const conn = await openApp(page, server, DEBUG);
+    await enterXr(page, conn);
+    conn.send({ type: "haptic", haptic: { hand: "right", strength: 0.8, duration: 0.05, pulses: 3, gap: 0.1 } });
+    await expect.poll(async () => (await quest.hapticPulses()).length).toBe(3);
+    const right = await quest.hapticPulses();
+    expect(right.map((p) => [p.hand, p.value, p.duration])).toEqual([
+      ["right", 0.8, 50],
+      ["right", 0.8, 50],
+      ["right", 0.8, 50],
+    ]);
+    // one pulse every duration + gap = 150 ms (timers may run late, never early)
+    for (let i = 1; i < right.length; i++) {
+      const dt = (right[i]?.time ?? 0) - (right[i - 1]?.time ?? 0);
+      expect(dt).toBeGreaterThanOrEqual(145);
+      expect(dt).toBeLessThan(400);
+    }
+    // the frame loop keeps running meanwhile
+    await settledInput(conn);
+
+    conn.send({ type: "haptic", haptic: { hand: "both", strength: 0.3, duration: 0.02, pulses: 1, gap: 0 } });
+    await expect.poll(async () => (await quest.hapticPulses()).length).toBe(5);
+    const both = (await quest.hapticPulses()).slice(3);
+    expect(both.map((p) => p.hand).sort()).toEqual(["left", "right"]);
+    expect(both.every((p) => p.value === 0.3 && p.duration === 20)).toBe(true);
+  });
+
+  test("is ignored outside an XR session", async ({ page, server, quest }) => {
+    const conn = await openApp(page, server, DEBUG);
+    conn.send({ type: "haptic", haptic: { hand: "both", strength: 1, duration: 0.05, pulses: 2, gap: 0.05 } });
+    await page.waitForTimeout(300);
+    expect(await quest.hapticPulses()).toEqual([]);
+    await expect(page.getByTestId("connection")).toHaveText("connected");
+  });
+});
