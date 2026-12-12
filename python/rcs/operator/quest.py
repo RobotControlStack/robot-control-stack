@@ -298,7 +298,7 @@ class QuestOperator(BaseOperator):
                     # button is pressed
                     self._last_controller_pose[controller] = last_controller_pose
 
-                # convert from IRIS to RCS gripper logic
+                # hand trigger pulled (1) closes the gripper; RCS uses 1 for open and 0 for closed
                 self._grp_pos[controller] = 1.0 - hand.hand_trigger
             if released:
                 self._reset_origin_to_current(controller)
@@ -308,7 +308,7 @@ class QuestOperator(BaseOperator):
     def _report(self, recording: bool, command: str) -> None:
         """Shows the recording state and the command in the headset (status line and vibration).
 
-        Readers without ``report`` (SimPublisher's device, test fakes) are skipped; a failing report never stops
+        Readers without ``report`` (e.g. test fakes) are skipped; a failing report never stops
         the operator thread.
         """
         report = getattr(self._reader, "report", None)

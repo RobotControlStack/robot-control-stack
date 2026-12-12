@@ -9,8 +9,8 @@ PY_EXTENSIONS ?= rcs_digit rcs_flexiv rcs_realsense rcs_robotiq2f85 rcs_tilburg_
 CPP_EXTENSIONS ?= rcs_fr3 rcs_panda rcs_so101
 # set to pypi to publish to the real index
 PYPI_REPOSITORY ?= testpypi
-LINT_EXCLUDE_RUFF = --exclude examples/teleop/SimPublisher,extensions/rcs_webxr/web
-LINT_EXCLUDE_MYPY = 'build|examples/teleop/SimPublisher|examples/inference/franka.py|extensions/rcs_webxr/web'
+LINT_EXCLUDE_RUFF = --exclude extensions/rcs_webxr/web
+LINT_EXCLUDE_MYPY = 'build|examples/inference/franka.py|extensions/rcs_webxr/web'
 
 # CPP
 cppcheckformat:

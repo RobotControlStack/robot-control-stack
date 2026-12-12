@@ -12,9 +12,10 @@ from rcs_webxr.sim.mj_publisher import MujocoPublisher
 logger = logging.getLogger(__name__)
 
 """
-Teleoperation of two YAM arms with the Meta Quest 3. See README.md for the setup of the quest and
-the IRIS app; each arm follows its controller while the trigger is held, and the hand trigger
-drives the gripper.
+Teleoperation of two YAM arms with the Meta Quest 3 through the rcs_webxr browser app. See README.md for the
+setup of the quest; each arm follows its controller while the trigger is held, and the hand trigger drives the
+gripper. switched_left_right swaps the controllers: the left controller drives the arm named "right". The
+simulation has a single arm, named "right", so it follows the left controller.
 
 To teleoperate real hardware, install the rcs_yam extension (`pip install -ve extensions/rcs_yam`),
 bring up the CAN interfaces (`sudo ip link set can0 up type can bitrate 1000000`, same for can1)

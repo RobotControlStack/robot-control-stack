@@ -14,8 +14,8 @@ import rcs
 logger = logging.getLogger(__name__)
 
 """
-Teleoperation of two Flexiv Rizon 4s arms with the Meta Quest 3. See README.md for the setup of the
-quest and the IRIS app; each arm follows its controller while the trigger is held, and the hand
+Teleoperation of two Flexiv Rizon 4s arms with the Meta Quest 3 through the rcs_webxr browser app. See
+README.md for the setup of the quest; each arm follows its controller while the trigger is held, and the hand
 trigger drives the Grav gripper.
 
 The arms stand 30 cm apart in y and are each tilted by 45 degrees about x away from the other arm

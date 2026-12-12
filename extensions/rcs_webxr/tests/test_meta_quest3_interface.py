@@ -1,8 +1,8 @@
 """MetaQuest3 keeps the interface the RCS scripts use with SimPublisher's MetaQuest3.
 
-The calls below are the ones ``QuestOperator`` (``rcs.operator.quest``), ``quest_align_frame.py`` and the
-teleop examples make today, with the device fed by a FakeHeadset through the real server. SimPublisher is not
-a test dependency: its packet format and its edge detection are written out here.
+The calls below are the ones ``QuestOperator`` (``rcs.operator.quest``), the teleop examples and the removed
+``quest_align_frame.py`` made with SimPublisher, with the device fed by a FakeHeadset through the real server.
+SimPublisher is not a test dependency: its packet format and its edge detection are written out here.
 """
 
 import itertools
