@@ -1,6 +1,7 @@
 import copy
 import logging
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from time import sleep
 from typing import Any
@@ -8,6 +9,7 @@ from typing import Any
 import numpy as np
 from rcs._core.common import Pose
 from rcs.envs.base import ArmWithGripper, ControlMode, RelativeTo
+from rcs.operator.controller_data import ControllerData
 from rcs.operator.interface import BaseOperator, BaseOperatorConfig, TeleopCommands
 from rcs.sim.sim import Sim
 from rcs.utils import SimpleFrameRate
@@ -76,13 +78,11 @@ class QuestOperator(BaseOperator):
         self._resource_lock = threading.Lock()
         self._cmd_lock = threading.Lock()
 
-        self._trg_btn = {"left": "index_trigger", "right": "index_trigger"}
-        self._grp_btn = {"left": "hand_trigger", "right": "hand_trigger"}
         self._start_btn = "A"
         self._stop_btn = "B"
         self._unsuccessful_btn = "Y"
 
-        self._prev_data = None
+        self._prev_data: ControllerData | None = None
         self._exit_requested = False
         self._grp_pos = {key: 1.0 for key in self.controller_names}  # start with opened gripper
         self._last_controller_pose = {key: Pose() for key in self.controller_names}
@@ -128,19 +128,20 @@ class QuestOperator(BaseOperator):
                 self._last_controller_pose[controller] = Pose()
                 self._grp_pos[controller] = 1
 
-    def _swap_controller_input(self, input_data: dict[str, Any]) -> dict[str, Any]:
+    def _swap_controller_input(self, input_data: ControllerData) -> ControllerData:
         if not self.config.switched_left_right:
             return input_data
-        swapped = copy.copy(input_data)
-        swapped["left"] = input_data["right"]
-        swapped["right"] = input_data["left"]
-        return swapped
+        return input_data.swapped_hands()
 
     @staticmethod
-    def _normalize_axis(value: bool | float | int) -> float:
-        if isinstance(value, bool):
-            return float(value)
-        return float(np.clip(value, 0.0, 1.0))
+    def _to_controller_data(raw: Any) -> ControllerData | None:
+        """Accepts what the reader returns: None, typed ControllerData or a SimPublisher/IRIS packet dict."""
+        if raw is None or isinstance(raw, ControllerData):
+            return raw
+        if isinstance(raw, Mapping):
+            return ControllerData.from_simpub_dict(raw)
+        msg = f"unsupported controller data of type {type(raw).__name__}"
+        raise TypeError(msg)
 
     def consume_commands(self) -> TeleopCommands:
         # must be threadsafe
@@ -223,9 +224,20 @@ class QuestOperator(BaseOperator):
     def run(self):
         rate_limiter = SimpleFrameRate(self.config.read_frequency, "teleop readout")
         warning_raised = False
+        invalid_reported = False
 
         while not self._exit_requested:
-            input_data = self._reader.get_controller_data()
+            raw_data = self._reader.get_controller_data()
+            try:
+                input_data = self._to_controller_data(raw_data)
+            except (TypeError, ValueError) as e:
+                # keep the current state, as for a missing packet, instead of ending the thread
+                if not invalid_reported:
+                    logger.error("[Quest Reader] dropping invalid controller packet: %s", e)
+                    invalid_reported = True
+                rate_limiter()
+                continue
+            invalid_reported = False
 
             if input_data is None:
                 if not warning_raised:
@@ -238,65 +250,68 @@ class QuestOperator(BaseOperator):
                 logger.warning("[Quest Reader] packets arriving again")
                 warning_raised = False
 
-            input_data = self._swap_controller_input(input_data)
-
-            # === Update Semantic Commands ===
-            with self._cmd_lock:
-                if input_data[self._start_btn] and (self._prev_data is None or not self._prev_data[self._start_btn]):
-                    self._commands.record = True
-
-                if input_data[self._stop_btn] and (self._prev_data is None or not self._prev_data[self._stop_btn]):
-                    self._commands.success = True
-
-                if input_data[self._unsuccessful_btn] and (
-                    self._prev_data is None or not self._prev_data[self._unsuccessful_btn]
-                ):
-                    self._commands.failure = True
-
-            # === Update Poses & Grippers ===
-            for controller in self.controller_names:
-                prev_data = self._prev_data
-                last_controller_pose = Pose(
-                    translation=np.array(input_data[controller]["pos"]),
-                    quaternion=np.array(input_data[controller]["rot"]),
-                )
-                # if controller == "left":
-                #     last_controller_pose = (
-                #         Pose(translation=np.array([0, 0, 0]), rpy=RPY(roll=0, pitch=0, yaw=np.deg2rad(180)))  # type: ignore
-                #         * last_controller_pose
-                #     )
-
-                trigger_pressed = self._normalize_axis(input_data[controller][self._trg_btn[controller]]) > 0.5
-                if prev_data is None:
-                    prev_trigger_pressed = False
-                else:
-                    prev_trigger_pressed = self._normalize_axis(prev_data[controller][self._trg_btn[controller]]) > 0.5
-
-                if trigger_pressed and not prev_trigger_pressed:
-                    # trigger just pressed (first data sample with button pressed)
-
-                    with self._resource_lock:
-                        self._offset_pose[controller] = last_controller_pose
-                        self._last_controller_pose[controller] = last_controller_pose
-
-                elif not trigger_pressed and prev_trigger_pressed:
-                    with self._resource_lock:
-                        self._last_controller_pose[controller] = Pose()
-                        self._offset_pose[controller] = Pose()
-                    self._reset_origin_to_current(controller)
-
-                elif trigger_pressed:
-                    # button is pressed
-                    with self._resource_lock:
-                        self._last_controller_pose[controller] = last_controller_pose
-
-                gripper_axis = self._normalize_axis(input_data[controller][self._grp_btn[controller]])
-                # convert from IRIS to RCS gripper logic
-                with self._resource_lock:
-                    self._grp_pos[controller] = 1.0 - gripper_axis
-
-            self._prev_data = input_data
+            self._process(input_data)
             rate_limiter()
+
+    def _process(self, input_data: ControllerData) -> None:
+        """Updates commands, poses and grippers from one controller sample."""
+        input_data = self._swap_controller_input(input_data)
+        prev_data = self._prev_data
+
+        # === Update Semantic Commands ===
+        with self._cmd_lock:
+            if self._rising_edge(input_data, prev_data, self._start_btn):
+                self._commands.record = True
+
+            if self._rising_edge(input_data, prev_data, self._stop_btn):
+                self._commands.success = True
+
+            if self._rising_edge(input_data, prev_data, self._unsuccessful_btn):
+                self._commands.failure = True
+
+        # === Update Poses & Grippers ===
+        for controller in self.controller_names:
+            hand = input_data.hand(controller)
+            last_controller_pose = Pose(
+                translation=np.array(hand.pos),
+                quaternion=np.array(hand.rot),
+            )
+            # if controller == "left":
+            #     last_controller_pose = (
+            #         Pose(translation=np.array([0, 0, 0]), rpy=RPY(roll=0, pitch=0, yaw=np.deg2rad(180)))  # type: ignore
+            #         * last_controller_pose
+            #     )
+
+            trigger_pressed = hand.index_trigger > 0.5
+            prev_trigger_pressed = prev_data is not None and prev_data.hand(controller).index_trigger > 0.5
+
+            if trigger_pressed and not prev_trigger_pressed:
+                # trigger just pressed (first data sample with button pressed)
+
+                with self._resource_lock:
+                    self._offset_pose[controller] = last_controller_pose
+                    self._last_controller_pose[controller] = last_controller_pose
+
+            elif not trigger_pressed and prev_trigger_pressed:
+                with self._resource_lock:
+                    self._last_controller_pose[controller] = Pose()
+                    self._offset_pose[controller] = Pose()
+                self._reset_origin_to_current(controller)
+
+            elif trigger_pressed:
+                # button is pressed
+                with self._resource_lock:
+                    self._last_controller_pose[controller] = last_controller_pose
+
+            # convert from IRIS to RCS gripper logic
+            with self._resource_lock:
+                self._grp_pos[controller] = 1.0 - hand.hand_trigger
+
+        self._prev_data = input_data
+
+    @staticmethod
+    def _rising_edge(data: ControllerData, prev_data: ControllerData | None, button: str) -> bool:
+        return data.buttons.pressed(button) and (prev_data is None or not prev_data.buttons.pressed(button))
 
 
 @dataclass(kw_only=True)

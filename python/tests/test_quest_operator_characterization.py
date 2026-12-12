@@ -4,6 +4,9 @@ They drive the real ``run()`` loop in its thread with a scripted reader in place
 neither simpub nor a headset is needed. The reader hands out one packet per poll and the test waits until the
 loop polls again, which means the previous packet has been fully processed; every step is therefore
 deterministic.
+
+Every test runs twice: once with SimPublisher/IRIS packet dicts and once with the same packets as typed
+``ControllerData``; both must give identical results.
 """
 
 import queue
@@ -15,6 +18,7 @@ import numpy as np
 import pytest
 from rcs._core.common import Pose
 from rcs.operator import quest
+from rcs.operator.controller_data import ControllerData
 from rcs.operator.quest import QuestConfig, QuestOperator
 
 S = float(np.sqrt(0.5))
@@ -94,14 +98,16 @@ class ScriptedReader:
 
 
 class Harness:
-    def __init__(self, operator: QuestOperator, reader: ScriptedReader, sleeps: list[float]) -> None:
+    def __init__(self, operator: QuestOperator, reader: ScriptedReader, sleeps: list[float], typed: bool) -> None:
         self.operator = operator
         self.reader = reader
         self.sleeps = sleeps
+        self.typed = typed
 
     def feed(self, *packets: Any) -> None:
         for data in packets:
-            self.reader.feed(data)
+            typed = self.typed and isinstance(data, dict)
+            self.reader.feed(ControllerData.from_simpub_dict(data) if typed else data)
 
     def action(self, controller: str) -> np.ndarray:
         return self.operator.consume_action()[controller]["tquat"]
@@ -110,8 +116,8 @@ class Harness:
         return float(self.operator.consume_action()[controller]["gripper"][0])
 
 
-@pytest.fixture()
-def make_harness(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Harness]]:
+@pytest.fixture(params=["dict", "typed"])
+def make_harness(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Harness]]:
     started: list[QuestOperator] = []
     device_names: list[str] = []
     sleeps: list[float] = []
@@ -137,7 +143,7 @@ def make_harness(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Harn
         operator.start()
         started.append(operator)
         reader.wait_for_poll()
-        return Harness(operator, reader, sleeps)
+        return Harness(operator, reader, sleeps, typed=request.param == "typed")
 
     yield make
 
@@ -487,3 +493,28 @@ def test_reset_operator_state_after_release_then_press_is_relative(h: Harness):
         packet(right=hand(pos=(0.5, 0.5, 0.6), index=1.0)),
     )
     assert np.allclose(h.action("right"), [0.0, 0.0, 0.1, *IDENTITY_Q])
+
+
+# --- invalid packets --------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"left": hand(), "A": True},  # missing keys
+        packet(right=hand(index=1.5)),  # trigger out of range
+        packet(right={**hand(), "pos": [0.0, 0.0]}),  # wrong length
+        [1, 2, 3],  # not a packet at all
+    ],
+)
+def test_invalid_packet_is_dropped_without_stopping_the_loop(h: Harness, bad: Any):
+    h.feed(
+        packet(right=hand(pos=(0.0, 0.0, 0.0), index=1.0, grip=0.4)),
+        packet(right=hand(pos=(0.1, 0.0, 0.0), index=1.0, grip=0.4)),
+    )
+    h.reader.feed(bad)  # bypasses the typed conversion of Harness.feed on purpose
+    assert h.operator.is_alive()
+    assert np.allclose(h.action("right"), [0.1, 0.0, 0.0, *IDENTITY_Q])
+    assert h.gripper("right") == pytest.approx(0.6)
+    h.feed(packet(right=hand(pos=(0.2, 0.0, 0.0), index=1.0, grip=0.4)))
+    assert np.allclose(h.action("right"), [0.2, 0.0, 0.0, *IDENTITY_Q])
