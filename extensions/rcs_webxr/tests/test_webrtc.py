@@ -9,7 +9,6 @@ from typing import Any
 import av
 import numpy as np
 import pytest
-from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError
 from rcs_webxr import webrtc
 from rcs_webxr.types import StreamConfig
@@ -25,36 +24,16 @@ from rcs_webxr.webrtc import (
     negotiated_codecs,
     output_size,
 )
-
-RED = (0, 0, 255)  # BGR
-BLUE = (255, 0, 0)
-GREEN = (0, 255, 0)
-TIMEOUT = 20.0  # s; the first H.264 frame over a fresh connection takes about 0.1 to 1 s
-
-
-def solid(color: tuple[int, int, int], width: int = 64, height: int = 48) -> np.ndarray:
-    image = np.zeros((height, width, 3), dtype=np.uint8)
-    image[:] = color
-    return image
-
-
-def quadrants(width: int = 320, height: int = 240) -> np.ndarray:
-    """Red, green, blue and white quadrants (BGR): large flat regions survive lossy coding."""
-    image = np.zeros((height, width, 3), dtype=np.uint8)
-    h, w = height // 2, width // 2
-    image[:h, :w] = RED
-    image[:h, w:] = GREEN
-    image[h:, :w] = BLUE
-    image[h:, w:] = (255, 255, 255)
-    return image
-
-
-def mean_color(image: np.ndarray, rows: slice, cols: slice) -> np.ndarray:
-    return image[rows, cols].reshape(-1, 3).mean(axis=0)
-
-
-def assert_color(actual: np.ndarray, expected: tuple[int, int, int], tol: float = 30.0) -> None:
-    assert np.all(np.abs(actual - np.asarray(expected)) < tol), f"{actual} is not {expected}"
+from rtc_helpers import (
+    BLUE,
+    GREEN,
+    RED,
+    Receiver,
+    assert_color,
+    mean_color,
+    quadrants,
+    solid,
+)
 
 
 def run(coro_fn: Callable[[], Awaitable[Any]], timeout: float = 60.0) -> Any:
@@ -415,76 +394,6 @@ def test_codec_preferences_put_constrained_baseline_h264_first():
     assert names[1] == ("video/H264", "42001f")
     assert names[2][0] == "video/VP8"
     assert names[-1][0] == "video/rtx"
-
-
-def drop_codec(sdp: str, name: str) -> str:
-    """``sdp`` without the payload types of codec ``name`` (and their RTX)."""
-    lines = sdp.splitlines()
-    drop = {line.split()[0].split(":")[1] for line in lines if line.startswith("a=rtpmap:") and f" {name}/" in line}
-    drop |= {
-        line.split()[0].split(":")[1]
-        for line in lines
-        if line.startswith("a=fmtp:") and any(f"apt={pt}" in line for pt in list(drop))
-    }
-    kept = []
-    for line in lines:
-        if line.startswith("m=video"):
-            parts = line.split()
-            kept.append(" ".join(parts[:3] + [pt for pt in parts[3:] if pt not in drop]))
-        elif not (line.startswith(("a=rtpmap:", "a=fmtp:", "a=rtcp-fb:")) and line.split()[0].split(":")[1] in drop):
-            kept.append(line)
-    return "\r\n".join(kept) + "\r\n"
-
-
-class Receiver:
-    """The browser's end, with aiortc: answers offers and decodes the tracks, by mid."""
-
-    def __init__(self, codecs: str = "any") -> None:
-        self.pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))  # no STUN: localhost only
-        self.codecs = codecs
-        self.frames: dict[str, list[np.ndarray]] = {}
-        self.tasks: list[asyncio.Task[None]] = []
-
-        @self.pc.on("track")
-        def on_track(track: Any) -> None:
-            mid = next(t.mid for t in self.pc.getTransceivers() if t.receiver.track is track)
-            assert mid is not None
-            self.tasks.append(asyncio.ensure_future(self._read(mid, track)))
-
-    async def _read(self, mid: str, track: Any) -> None:
-        while True:
-            try:
-                frame = await track.recv()
-            except MediaStreamError:
-                return
-            self.frames.setdefault(mid, []).append(frame.to_ndarray(format="bgr24"))
-
-    async def answer(self, offer: str, *, strip_candidates: bool = False) -> tuple[str, list[str]]:
-        await self.pc.setRemoteDescription(RTCSessionDescription(sdp=offer, type="offer"))
-        await self.pc.setLocalDescription(await self.pc.createAnswer())
-        assert self.pc.localDescription is not None
-        sdp = self.pc.localDescription.sdp
-        if self.codecs == "vp8":  # like a browser without H.264
-            sdp = drop_codec(sdp, "H264")
-        if not strip_candidates:
-            return sdp, []
-        lines = sdp.splitlines()
-        candidates = [line[2:] for line in lines if line.startswith("a=candidate:")]
-        kept = [line for line in lines if not line.startswith(("a=candidate:", "a=end-of-candidates"))]
-        return "\r\n".join(kept) + "\r\n", candidates
-
-    async def wait_frames(self, mid: str, count: int = 1, timeout: float = TIMEOUT) -> np.ndarray:
-        deadline = time.monotonic() + timeout
-        while len(self.frames.get(mid, [])) < count:
-            assert time.monotonic() < deadline, f"no video on mid {mid}"
-            await asyncio.sleep(0.02)
-        return self.frames[mid][-1]
-
-    async def close(self) -> None:
-        await self.pc.close()
-        for task in self.tasks:
-            task.cancel()
-        await asyncio.gather(*self.tasks, return_exceptions=True)
 
 
 def test_peer_session_sends_a_mono_window_end_to_end():

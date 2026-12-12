@@ -435,12 +435,17 @@ class VideoFeed:
         self._keyframe_requested = True
 
     async def aclose(self) -> None:
-        """Stops the pacing task and ends every track."""
+        """Stops sending for good: ends every track and the pacing task; later subscriptions are ignored."""
         self._closed = True
+        await self.stop_sending()
+
+    async def stop_sending(self) -> None:
+        """Ends every track and the pacing task (the event loop is about to end); the feed can send again later."""
         for tracks in list(self._subscribers.values()):
             for track in list(tracks):
                 track.stop()
         self._subscribers.clear()
+        self._encoders.clear()
         task, self._task = self._task, None
         if task is not None:
             task.cancel()

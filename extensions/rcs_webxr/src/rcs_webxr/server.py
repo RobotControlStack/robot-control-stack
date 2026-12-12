@@ -20,6 +20,11 @@ The public methods are thread-safe and do not block: they validate and encode in
 the frame to the event loop. Message handlers (:meth:`WebXRServer.on_message`) and connection listeners
 (:meth:`WebXRServer.on_connection`) are called in the server thread and must return quickly.
 
+Camera windows (WebRTC video, negotiated over the WebSocket) are handled by :attr:`WebXRServer.video`, a
+:class:`rcs_webxr.video.VideoHub` that is created on first use; it plugs into the server only through the public
+hooks below (message handlers, connection listeners, :meth:`WebXRServer.call_in_loop` and
+:meth:`WebXRServer.on_shutdown`), so an error in the video path cannot disturb input or scene handling.
+
 Normally a process has one server, shared by the device, the scene publisher and the video streamer:
 :func:`get_server` creates and starts it on first use and returns the same instance afterwards;
 :func:`reset_server` stops it (for tests).
@@ -39,10 +44,10 @@ import ssl
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TextIO, TypeVar
+from typing import TYPE_CHECKING, Any, TextIO, TypeVar
 from urllib.parse import unquote, urlsplit
 
 import rcs_webxr
@@ -62,6 +67,9 @@ from websockets.asyncio.server import Server, ServerConnection, serve
 from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
+
+if TYPE_CHECKING:  # pragma: no cover
+    from rcs_webxr.video import VideoHub
 
 __all__ = [
     "DEFAULT_PORT",
@@ -85,6 +93,7 @@ MAX_CLOSE_REASON_BYTES = 123
 M = TypeVar("M", bound=protocol.Message)
 Handler = Callable[["ClientInfo", Any], None]
 ConnectionListener = Callable[["ClientInfo", bool], None]
+ShutdownHook = Callable[[], Awaitable[None]]
 
 _CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -303,6 +312,9 @@ class WebXRServer:
         self._handlers_lock = threading.Lock()
         self._handlers: dict[type[protocol.Message], list[Handler]] = {}
         self._connection_listeners: list[ConnectionListener] = []
+        self._shutdown_hooks: list[ShutdownHook] = []
+        self._video: "VideoHub | None" = None
+        self._video_lock = threading.Lock()
 
     # -----------------------------------------------------------------------------------------------------------
     # lifecycle
@@ -457,6 +469,18 @@ class WebXRServer:
         await self._stop_event.wait()
         ws_server.close(close_connections=True, code=1001, reason="server shuts down")
         await ws_server.wait_closed()
+        with self._handlers_lock:
+            hooks = list(self._shutdown_hooks)
+        for hook in hooks:
+            try:
+                await hook()
+            except Exception:
+                logger.exception("shutdown hook %r failed", hook)
+        # tasks that libraries left behind (e.g. aiortc's connection attempts) would be destroyed while pending
+        leftovers = [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
+        for task in leftovers:
+            task.cancel()
+        await asyncio.gather(*leftovers, return_exceptions=True)
 
     # -----------------------------------------------------------------------------------------------------------
     # handlers
@@ -492,6 +516,51 @@ class WebXRServer:
                     self._connection_listeners.remove(listener)
 
         return remove
+
+    def on_shutdown(self, hook: ShutdownHook) -> Callable[[], None]:
+        """Awaits ``hook()`` in the server thread when the server stops, after every connection has closed and
+        before the event loop ends (to close what was opened on the loop). Returns a function that removes it."""
+        with self._handlers_lock:
+            self._shutdown_hooks.append(hook)
+
+        def remove() -> None:
+            with self._handlers_lock:
+                if hook in self._shutdown_hooks:
+                    self._shutdown_hooks.remove(hook)
+
+        return remove
+
+    def call_in_loop(self, fn: Callable[[], None]) -> bool:
+        """Calls ``fn()`` soon in the server thread, where it may create asyncio tasks; returns ``False`` (and does
+        not call it) if the server is not running. Exceptions of ``fn`` are logged."""
+
+        def call() -> None:
+            try:
+                fn()
+            except Exception:
+                logger.exception("callback %r failed", fn)
+
+        with self._lifecycle:
+            loop = self._loop
+            if loop is None or self._stopping:
+                return False
+            try:
+                loop.call_soon_threadsafe(call)
+            except RuntimeError:  # the loop has closed during stop()
+                return False
+        return True
+
+    @property
+    def video(self) -> "VideoHub":
+        """The camera windows of this server (WebRTC video); see :mod:`rcs_webxr.video`. Created on first use."""
+        with self._video_lock:
+            if self._video is None:
+                from rcs_webxr.video import (
+                    VideoHub,  # imports aiortc, which only video needs
+                )
+
+                self._video = VideoHub(self)
+            return self._video
 
     def _dispatch(self, conn: _Connection, msg: protocol.Message) -> None:
         with self._handlers_lock:
@@ -887,13 +956,19 @@ class WebXRServer:
 
         self._submit(apply)
 
-    def publish_video_windows(self, windows: Iterable[VideoWindow]) -> None:
-        """Sends the complete list of camera windows and keeps it for browsers that connect later."""
+    def publish_video_windows(self, windows: Iterable[VideoWindow], *, send: bool = True) -> None:
+        """Sends the complete list of camera windows and keeps it for browsers that connect later.
+
+        With ``send=False`` only browsers that connect later get it (in the session state after ``welcome``);
+        :attr:`video` uses this and sends each connected browser its own list after a new offer.
+        """
         msg = protocol.VideoWindows(windows=tuple(windows))
         frame = _encode_text(msg)
 
         def apply() -> None:
             self._windows = msg.windows
+            if not send:
+                return
             for conn in self._connections.values():
                 conn.push(frame)
 
