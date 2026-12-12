@@ -1,0 +1,66 @@
+// What the page shows: a plain snapshot of the app, derived from the connection (and later the XR session),
+// and pure functions that turn it into text and button states. The DOM layer only renders this.
+
+import type { ConnectionState, RttInfo } from "../net/connection";
+import type { Role } from "./params";
+
+export type Mode = "simulation" | "hardware";
+
+export interface ShellModel {
+  readonly deviceName: string;
+  readonly requestedRole: Role;
+  /** whether navigator.xr supports immersive-ar */
+  readonly xrSupported: boolean;
+  readonly connection: ConnectionState;
+  /** the role the server granted; null unless connected */
+  readonly role: Role | null;
+  readonly mode: Mode | null;
+  readonly serverVersion: string | null;
+  readonly clientId: number | null;
+  readonly rtt: RttInfo | null;
+  /** text describing the last close (code and reason); null before the first close */
+  readonly lastClose: string | null;
+}
+
+const CONNECTION_TEXT: Readonly<Record<ConnectionState, string>> = {
+  idle: "not connected",
+  connecting: "connecting",
+  handshake: "connecting (handshake)",
+  connected: "connected",
+  waiting: "disconnected, reconnecting",
+  version_mismatch: "version mismatch: reload the page",
+  replaced: "replaced by another page with the same device name",
+};
+
+/** One-line connection status. */
+export function connectionText(model: Pick<ShellModel, "connection">): string {
+  return CONNECTION_TEXT[model.connection];
+}
+
+/** The granted role, or "-" while not connected; says so when it differs from the requested role. */
+export function roleText(model: Pick<ShellModel, "role" | "requestedRole">): string {
+  if (model.role === null) return "-";
+  if (model.role !== model.requestedRole) return `${model.role} (requested ${model.requestedRole})`;
+  return model.role;
+}
+
+/** Round-trip time in milliseconds, or "-". */
+export function rttText(model: Pick<ShellModel, "rtt">): string {
+  if (model.rtt === null) return "-";
+  return `${(model.rtt.rtt * 1000).toFixed(0)} ms`;
+}
+
+/** Whether "Enter AR" is possible: immersive-ar supported, connected and granted the operator role. */
+export function canEnterXr(model: Pick<ShellModel, "xrSupported" | "connection" | "role">): boolean {
+  return model.xrSupported && model.connection === "connected" && model.role === "operator";
+}
+
+/** Whether a manual "Reconnect" makes sense (no automatic reconnect follows). */
+export function canReconnect(model: Pick<ShellModel, "connection">): boolean {
+  return model.connection === "replaced" || model.connection === "version_mismatch";
+}
+
+/** Text for a close event, e.g. "4002 replaced by a new connection". */
+export function closeText(code: number, reason: string): string {
+  return reason === "" ? String(code) : `${String(code)} ${reason}`;
+}

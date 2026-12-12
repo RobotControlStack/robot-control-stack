@@ -1,0 +1,65 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  background: #111;
+  color: #eee;
+}
+body {
+  margin: 0;
+}
+#app {
+  display: flex;
+  flex-wrap: wrap;
+  min-height: 100vh;
+}
+.panel {
+  flex: 0 0 22rem;
+  padding: 1rem;
+  box-sizing: border-box;
+}
+.panel h1 {
+  margin: 0 0 1rem;
+  font-size: 1.4rem;
+}
+.panel h2 {
+  margin: 1rem 0 0.5rem;
+  font-size: 1rem;
+}
+.status {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+.status dt {
+  color: #aaa;
+}
+.status dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+button {
+  font: inherit;
+  padding: 0.5rem 1rem;
+}
+.note {
+  color: #aaa;
+}
+.viewport {
+  flex: 1 1 20rem;
+  min-height: 20rem;
+  position: relative;
+}
+.viewport canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+}
