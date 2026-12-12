@@ -1,0 +1,12 @@
+# built browser bundle, produced by the setuptools build hook or `npm run build`
+src/rcs_webxr/web_dist/
+
+# node and test tool output
+web/node_modules/
+web/coverage/
+web/playwright-report/
+web/test-results/
+web/blob-report/
+web/playwright/.cache/
+web/.vite/
+web/.vitest/
