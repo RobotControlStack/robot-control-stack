@@ -26,6 +26,8 @@ export interface ShellModel {
   readonly menuOpen: boolean;
   /** a tracking reset waits for acknowledgement */
   readonly resetPending: boolean;
+  /** presses of the menu button (local; the button is not sent to the server) */
+  readonly menuPresses: number;
 }
 
 const CONNECTION_TEXT: Readonly<Record<ConnectionState, string>> = {

@@ -17,6 +17,7 @@ const BASE: ShellModel = {
   xr: "none",
   menuOpen: false,
   resetPending: false,
+  menuPresses: 0,
 };
 
 describe("shell model", () => {

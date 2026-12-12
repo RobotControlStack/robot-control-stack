@@ -56,6 +56,7 @@ export class ShellView {
       ["server", "Server"],
       ["close", "Last close"],
       ["xr", "AR session"],
+      ["menu-presses", "Menu presses"],
     ] as const) {
       const value = el(doc, "dd", { testId: key, text: "-" });
       table.append(el(doc, "dt", { text: label }), value);
@@ -119,6 +120,7 @@ export class ShellView {
     this.#set("close", model.lastClose ?? "-");
     this.#set("xr", xrText(model));
     this.root.dataset.xr = model.xr;
+    this.#set("menu-presses", String(model.menuPresses));
     this.#enterXr.disabled = !canEnterXr(model);
     this.#exitXr.disabled = model.xr === "none";
     this.#reconnect.hidden = !canReconnect(model);

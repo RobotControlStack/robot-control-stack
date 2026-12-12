@@ -100,6 +100,7 @@ async function main(): Promise<void> {
     },
     onFrame: (_time, frame, referenceSpace) => {
       robotFrame.update(frame, referenceSpace);
+      app.updateControls(frame.session.inputSources);
       view.setRobotFrame(robotFrame.pose);
       view.render();
     },

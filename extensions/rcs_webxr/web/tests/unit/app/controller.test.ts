@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { FakeSocket, WELCOME } from "../fakes";
+import { controller } from "../xr/sources";
 import { setup } from "./setup";
 
 describe("AppController shell model", () => {
@@ -103,5 +104,30 @@ describe("AppController session events", () => {
     };
     app.state.xrEntered();
     expect(errors[0]?.message).toBe("boom");
+  });
+});
+
+describe("AppController controls", () => {
+  it("toggles the menu with the left menu button and counts presses", () => {
+    const { app, connect } = setup();
+    const s = connect();
+    app.state.xrEntered();
+    app.updateControls([controller("left", { menu: true })]);
+    expect(app.model).toMatchObject({ menuOpen: true, menuPresses: 1 });
+    app.updateControls([controller("left", { menu: true })]);
+    app.updateControls([controller("left", { menu: false })]);
+    app.updateControls([controller("left", { menu: true })]);
+    expect(app.model).toMatchObject({ menuOpen: false, menuPresses: 2 });
+    expect(s.messagesOf("session").map((m) => m.event)).toEqual(["xr_entered", "menu_opened", "menu_closed"]);
+  });
+
+  it("forgets the menu button state when the session ends", () => {
+    const { app } = setup();
+    app.state.xrEntered();
+    app.updateControls([controller("left", { menu: true })]);
+    app.state.xrExited();
+    app.state.xrEntered();
+    app.updateControls([controller("left", { menu: true })]);
+    expect(app.model.menuPresses).toBe(2);
   });
 });

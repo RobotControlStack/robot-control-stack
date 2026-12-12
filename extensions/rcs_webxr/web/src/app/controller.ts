@@ -5,6 +5,8 @@
 import type { Connection } from "../net/connection";
 import type { Clock } from "../net/clock";
 import { Emitter } from "../util/emitter";
+import { GamepadMapper } from "../xr/gamepad";
+import type { ControlsState, InputSourceLike } from "../xr/gamepad";
 import type { RobotFrame } from "../xr/robot-frame";
 import { AppState } from "./app-state";
 import type { ResetAnswer, SessionChange } from "./app-state";
@@ -33,6 +35,7 @@ export class AppController {
   readonly connection: Connection;
   readonly state = new AppState();
   readonly robotFrame: RobotFrame;
+  readonly gamepads = new GamepadMapper();
   readonly #now: Clock;
   #model: ShellModel;
 
@@ -52,6 +55,7 @@ export class AppController {
       rtt: null,
       lastClose: null,
       ...this.state.snapshot,
+      menuPresses: 0,
     };
     const conn = this.connection.events;
     conn.on("state", (state) => {
@@ -78,7 +82,13 @@ export class AppController {
       this.#sendSession(c);
     });
     this.state.events.on("change", (snapshot) => {
+      if (snapshot.xr === "none") this.gamepads.reset();
       this.#update(snapshot);
+    });
+    // the menu button is handled here and never sent; the menu window itself is drawn by the XR UI
+    this.gamepads.events.on("menuPressed", () => {
+      this.#update({ menuPresses: this.#model.menuPresses + 1 });
+      this.state.toggleMenu();
     });
   }
 
@@ -93,6 +103,11 @@ export class AppController {
 
   start(): void {
     this.connection.start();
+  }
+
+  /** Reads the controllers' gamepads of one XR frame (menu button edge included). */
+  updateControls(sources: Iterable<InputSourceLike>): ControlsState {
+    return this.gamepads.update(sources);
   }
 
   /** Answer to the tracking-reset pop-up; returns false if no reset is pending. */
