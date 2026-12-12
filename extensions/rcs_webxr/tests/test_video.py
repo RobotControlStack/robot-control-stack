@@ -341,3 +341,32 @@ def test_window_sizes_are_after_scaling(server: WebXRServer):
     assert (windows["wrist"].width, windows["wrist"].height) == (960, 540)
     assert (windows["head"].width, windows["head"].height, windows["head"].stereo) == (640, 360, True)
     assert all(w.track_id is None for w in windows.values())
+
+
+def test_rapid_changes_never_cross_offers_and_answers(
+    server: WebXRServer, clients: Callable[..., Client], caplog: pytest.LogCaptureFixture
+):
+    """Windows added while an offer is being made wait for its answer; every answer matches its offer."""
+    client = clients()
+    stop = threading.Event()
+
+    def add_windows() -> None:
+        for i in range(8):
+            server.video.add_window(config(f"w{i}", 64, 48))
+            time.sleep(0.002 * (i % 3))
+        stop.set()
+
+    adder = threading.Thread(target=add_windows)
+    adder.start()
+    names: list[str] = []
+    while not (stop.is_set() and len(names) == 8):
+        _, windows = client.negotiate()
+        names = [w.name for w in windows.windows]
+        assert all(w.track_id is not None for w in windows.windows)  # only windows of this offer
+    adder.join()
+    assert names == [f"w{i}" for i in range(8)]
+    with pytest.raises(TimeoutError):
+        client.next(protocol.RtcOffer, timeout=0.3)
+    messages = " ".join(r.getMessage() for r in caplog.records)
+    assert "negotiation failed" not in messages
+    assert "without an offer" not in messages

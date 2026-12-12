@@ -87,6 +87,8 @@ class _Peer:
     ops: "asyncio.Queue[Callable[[], Awaitable[None]]]" = field(default_factory=asyncio.Queue)
     session: PeerSession | None = None
     worker: "asyncio.Task[None] | None" = None
+    #: an offer is being made (between the start of _offer and sending it)
+    offering: bool = False
     awaiting_answer: bool = False
     #: windows changed while an offer waited for its answer
     dirty: bool = False
@@ -168,9 +170,12 @@ class VideoHub:
         with self._lock:
             return list(self._feeds.values())
 
-    def windows(self, mids: dict[str, str | None] | None = None) -> tuple[VideoWindow, ...]:
-        """The window list as sent in ``video_windows``; ``track_id`` from ``mids`` (by window name)."""
-        feeds = self.feeds
+    def windows(
+        self, mids: dict[str, str | None] | None = None, feeds: list[VideoFeed] | None = None
+    ) -> tuple[VideoWindow, ...]:
+        """The window list as sent in ``video_windows``: of ``feeds`` (all windows by default), with ``track_id``
+        from ``mids`` (by window name)."""
+        feeds = self.feeds if feeds is None else feeds
         shapes = [(*feed.size, feed.stereo) for feed in feeds]
         placements = default_placements(shapes)
         return tuple(
@@ -257,7 +262,7 @@ class VideoHub:
             self._request_offer(peer)
 
     def _request_offer(self, peer: _Peer) -> None:
-        if peer.awaiting_answer:
+        if peer.offering or peer.awaiting_answer:
             peer.dirty = True
         elif not peer.offer_queued:
             peer.offer_queued = True
@@ -270,8 +275,12 @@ class VideoHub:
             if not feeds:
                 return
             peer.session = PeerSession(peer.label)
-        peer.session.sync(feeds)
-        sdp = await peer.session.create_offer()
+        peer.offering = True  # changes from now on wait for the answer to this offer
+        try:
+            peer.session.sync(feeds)
+            sdp = await peer.session.create_offer()
+        finally:
+            peer.offering = False
         if peer.client_id not in self._peers:
             return  # disconnected meanwhile
         peer.awaiting_answer = True
@@ -279,7 +288,8 @@ class VideoHub:
         send = self._server.send
         send(peer.client_id, protocol.RtcOffer(sdp=sdp))
         send(peer.client_id, protocol.RtcCandidate(candidate="", sdp_mid=None, sdp_mline_index=None))
-        send(peer.client_id, protocol.VideoWindows(windows=self.windows(peer.session.mids())))
+        # exactly the windows of this offer: one added meanwhile follows with the next offer
+        send(peer.client_id, protocol.VideoWindows(windows=self.windows(peer.session.mids(), feeds)))
         logger.debug("%s: sent video offer %d (%d windows)", peer.label, peer.offers, len(feeds))
 
     async def _answer(self, peer: _Peer, sdp: str) -> None:
