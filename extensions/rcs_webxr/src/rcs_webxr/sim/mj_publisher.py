@@ -16,6 +16,8 @@ Behind that interface:
   tick is scheduled from the first, missed ticks are skipped, not caught up), and publishing never blocks: a
   slow browser only misses frames. The thread ends when the scene is replaced or cleared by someone else, or
   when the server stops.
+* ``mj_data`` does not need ``mj_forward`` first: the initial poses are computed from its ``qpos`` on a copy,
+  and state frames start once the simulation has computed body poses (as an env does on reset).
 
 **Thread safety.** As in SimPublisher, the thread reads ``mj_data.xpos``/``xquat`` while the simulation may be
 stepping in another thread, without a lock. Each frame is taken in one vectorised copy of the two arrays right
@@ -95,7 +97,7 @@ class MujocoPublisher:
 
         self.export: SceneExport = export_scene(
             mj_model,
-            mj_data,
+            _kinematics_snapshot(mj_model, mj_data),
             visible_geom_groups=self.visible_geoms_groups,
             no_rendered_objects=self.no_rendered_objects,
             scene_id=self.server.next_scene_id(),
@@ -146,6 +148,8 @@ class MujocoPublisher:
         with self._lock:
             if self._closed:
                 return False
+            if not self.mj_data.xquat[0].any():
+                return True  # mj_forward has not run yet (all quaternions are zero): nothing to show
             if not self.server.running:
                 logger.warning("the rcs_webxr server has stopped; scene %r is no longer updated", self.manifest.name)
                 return False
@@ -194,3 +198,18 @@ class MujocoPublisher:
 
     def __exit__(self, *_exc: object) -> None:
         self.close()
+
+
+def _kinematics_snapshot(model: mujoco.MjModel, data: mujoco.MjData) -> mujoco.MjData:
+    """A copy of ``data``'s configuration with the body poses computed.
+
+    The scene is often published right after the env is created, before anything called ``mj_forward``, when
+    ``xpos``/``xquat`` are still zero. Computing the kinematics on a copy gives the initial poses of the current
+    ``qpos`` without touching the simulation's data.
+    """
+    snapshot = mujoco.MjData(model)
+    snapshot.qpos[:] = data.qpos
+    snapshot.mocap_pos[:] = data.mocap_pos
+    snapshot.mocap_quat[:] = data.mocap_quat
+    mujoco.mj_kinematics(model, snapshot)
+    return snapshot

@@ -307,3 +307,27 @@ def test_invalid_fps(sim, make_server: MakeServer):
     model, data = sim
     with pytest.raises(ValueError, match="fps"):
         MujocoPublisher(model, data, server=make_server(), fps=-1)
+
+
+def test_data_before_mj_forward(make_server: MakeServer, publishers):
+    """As in franka.py: published right after the env is created, before anything ran mj_forward."""
+    model = mujoco.MjModel.from_xml_string(XML)
+    data = mujoco.MjData(model)
+    move_body(model, data, "box", (0.4, 0.0, 0.2))
+    data.xpos[:] = 0.0
+    data.xquat[:] = 0.0  # what a fresh, never stepped MjData holds
+    server = make_server()
+    publisher = MujocoPublisher(model, data, server=server, fps=0)
+    publishers.append(publisher)
+    box = body_id(model, "box")
+    assert publisher.manifest.bodies[box].pos == pytest.approx((0.4, 0.0, 0.2))
+    assert publisher.manifest.bodies[box].rot == pytest.approx((0.0, 0.0, 0.0, 1.0))
+    assert not data.xquat.any()  # the simulation's data is not touched
+    with FakeHeadset(server) as headset:
+        headset.wait_for_scene()
+        assert publisher.publish()  # nothing to send yet
+        mujoco.mj_forward(model, data)
+        assert publisher.publish()
+        frame = headset.wait_for(protocol.State).frame
+        assert frame.seq == 0
+        np.testing.assert_allclose(frame.poses[box, :3], (0.4, 0.0, 0.2), atol=1e-6)
