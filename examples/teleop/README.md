@@ -59,7 +59,7 @@ Quest's network, e.g. `192.168.1.23`. `10.42.0.1` is the PC's address when the P
 NetworkManager and the Quest joins that hotspot. `"0.0.0.0"` listens on all interfaces and prints every address
 the page can be opened at; anyone who can reach the PC on any of its networks can then open the page and connect
 as operator (see [security](../../docs/extensions/rcs_webxr.md#security)). If the address is not one of the PC's,
-the script stops with `OSError: [Errno 99] Cannot assign requested address`.
+the script stops with `OSError: could not bind on any address out of [('10.42.0.1', 8443)]`.
 
 ### Running
 
