@@ -140,7 +140,12 @@ def _rgb(color: tuple[int, int, int], width: int = 128, height: int = 96) -> np.
     return image
 
 
-def test_display_cameras_shows_wrist_windows_and_a_stereo_head_window(operator: QuestOperator):
+@pytest.mark.parametrize(
+    "eyes",
+    [("head_left", "head_right"), ("head", "head_right")],
+    ids=["left-right", "zed"],  # the ZED extension names the eyes <name> and <name>_right
+)
+def test_display_cameras_shows_wrist_windows_and_a_stereo_head_window(operator: QuestOperator, eyes: tuple[str, str]):
     """The frames of an observation as the RCS envs deliver them (RGB): two wrist cameras and the two eyes of the
     head camera become two mono windows and one stereo window."""
     assert operator.config.display_cameras
@@ -149,8 +154,8 @@ def test_display_cameras_shows_wrist_windows_and_a_stereo_head_window(operator: 
         "frames": {
             "left_wrist": {"rgb": {"data": _rgb(green)}},
             "right_wrist": {"rgb": {"data": _rgb(white)}},
-            "head_left": {"rgb": {"data": _rgb(red, 160, 90)}},
-            "head_right": {"rgb": {"data": _rgb(blue, 160, 90)}},
+            eyes[0]: {"rgb": {"data": _rgb(red, 160, 90)}},
+            eyes[1]: {"rgb": {"data": _rgb(blue, 160, 90)}},
         }
     }
     server = get_server()

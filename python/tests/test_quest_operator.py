@@ -284,6 +284,37 @@ def test_set_camera_streams_each_camera(unstarted_operator: QuestOperator, monke
     assert streamer.images[0][0, 0].tolist() == [0, 0, 255]  # BGR for update_cv_image
 
 
+def test_set_camera_pairs_the_zed_eyes(unstarted_operator: QuestOperator, monkeypatch: pytest.MonkeyPatch):
+    """The ZED extension names the eyes of camera ``head`` ``head`` and ``head_right`` (``include_right``); both
+    go to the topics of one stereo window."""
+    monkeypatch.setattr(quest, "_import_video_streamer_manager", lambda: _FakeVideoManager)
+    image = np.zeros((4, 6, 3), dtype=np.uint8)
+    frames = {name: {"rgb": {"data": image}} for name in ("head", "head_right", "left_wrist", "right_wrist")}
+    unstarted_operator.set_camera({"frames": frames})
+    manager = unstarted_operator._video_stream_manager
+    assert set(manager.streamers) == {
+        "head_camera_left",
+        "head_camera_right",
+        "left_wrist_camera",
+        "right_wrist_camera",
+    }
+
+
+@pytest.mark.parametrize(
+    ("camera", "cameras", "topic"),
+    [
+        ("head", ("head", "head_right"), "head_camera_left"),
+        ("head_right", ("head", "head_right"), "head_camera_right"),
+        ("head_left", ("head_left", "head_right"), "head_camera_left"),
+        ("head", ("head",), "head_camera"),
+        ("right_wrist", ("right_wrist", "left_wrist"), "right_wrist_camera"),
+        ("wrist", (), "wrist_camera"),
+    ],
+)
+def test_stream_topic_names(camera: str, cameras: tuple[str, ...], topic: str):
+    assert QuestOperator._get_stream_topic_name(camera, cameras) == topic
+
+
 def test_set_camera_does_nothing_when_disabled(unstarted_operator: QuestOperator, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(quest, "_import_video_streamer_manager", pytest.fail)
     unstarted_operator.config.display_cameras = False

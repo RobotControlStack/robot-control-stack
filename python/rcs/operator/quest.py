@@ -1,7 +1,7 @@
 import copy
 import logging
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Container, Mapping
 from dataclasses import dataclass, field
 from time import sleep
 from typing import Any
@@ -179,7 +179,7 @@ class QuestOperator(BaseOperator):
             try:
                 if camera_name not in self._video_streamers:
                     height, width = frame.shape[:2]
-                    stream_topic = self._get_stream_topic_name(camera_name)
+                    stream_topic = self._get_stream_topic_name(camera_name, frames)
                     self._video_streamers[camera_name] = self._video_stream_manager.create_streamer(
                         stream_topic, width, height
                     )
@@ -191,7 +191,15 @@ class QuestOperator(BaseOperator):
                     logger.exception("could not show camera %r in the headset", camera_name)
 
     @staticmethod
-    def _get_stream_topic_name(camera_name: str) -> str:
+    def _get_stream_topic_name(camera_name: str, camera_names: Container[str] = ()) -> str:
+        """The video topic of a camera: ``<name>_camera``, or ``<name>_camera_left``/``_right`` for the two eyes of
+        a stereo camera, which the headset shows as one stereo window ``<name>``.
+
+        The eyes are ``<name>_left`` and ``<name>_right``, or ``<name>`` and ``<name>_right`` as the ZED extension
+        names them with ``include_right`` (``camera_names`` are all cameras of the observation).
+        """
+        if not camera_name.endswith(("_left", "_right")) and f"{camera_name}_right" in camera_names:
+            return f"{camera_name}_camera_left"
         if camera_name.endswith("_left"):
             return f"{camera_name[:-len('_left')]}_camera_left"
         if camera_name.endswith("_right"):
