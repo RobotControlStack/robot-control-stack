@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rcs_webxr"
+version = "0.7.4"
+description = "RCS WebXR teleoperation app for the Meta Quest browser"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+dependencies = ["rcs-core>=0.7.4", "websockets>=13", "cryptography", "aiortc"]
+maintainers = [{ name = "Tobias Juelg", email = "tobias.juelg@utn.de" }]
+authors = [{ name = "Tobias Juelg", email = "tobias.juelg@utn.de" }]
+requires-python = ">=3.11"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+rcs_webxr = ["py.typed", "web_dist/**"]
+
+[tool.black]
+line-length = 120
+target-version = ["py310"]
+
+[tool.isort]
+profile = "black"
