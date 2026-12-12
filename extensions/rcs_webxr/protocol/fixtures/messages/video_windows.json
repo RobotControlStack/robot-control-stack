@@ -1,0 +1,1 @@
+{"type":"video_windows","windows":[{"name":"wrist","width":640,"height":480,"stereo":false,"track_id":"0","placement":{"pos":[0.6,0.4,0.8],"rot":[0,0,0,1],"width":0.4}},{"name":"head","width":1280,"height":720,"stereo":true,"track_id":null,"placement":{"pos":[0.6,0,0.8],"rot":[0,0,0,1],"width":0.6}}]}

@@ -10,3 +10,6 @@ web/blob-report/
 web/playwright/.cache/
 web/.vite/
 web/.vitest/
+
+# the root .gitignore ignores video*; the protocol fixtures must be tracked
+!protocol/fixtures/**
