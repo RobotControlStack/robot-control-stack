@@ -179,7 +179,7 @@ pretty = true
 [tool.pytest.ini_options]
 minversion = "6.0"
 addopts = "-vv"
-testpaths = ["python/tests"]
+testpaths = ["python/tests", "extensions/rcs_webxr/tests"]
 
 [tool.commitizen]
 name = "cz_conventional_commits"
