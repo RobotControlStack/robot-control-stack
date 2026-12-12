@@ -68,6 +68,9 @@ class QuestOperator(BaseOperator):
         self._grp_pos = {key: 1.0 for key in self.controller_names}  # start with opened gripper
         self._last_controller_pose = {key: Pose() for key in self.controller_names}
         self._offset_pose = {key: Pose() for key in self.controller_names}
+        # Set by reset_operator_state(): the next sample treats the previous index triggers as released, so a
+        # trigger still held across an env reset counts as a new press (re-clutch) instead of continuing the old one.
+        self._reclutch = {key: False for key in self.controller_names}
 
         self._commands = TeleopCommands()
         self._reset_origin_to_current()
@@ -102,6 +105,7 @@ class QuestOperator(BaseOperator):
                 self._offset_pose[controller] = Pose()
                 self._last_controller_pose[controller] = Pose()
                 self._grp_pos[controller] = 1
+                self._reclutch[controller] = True
 
     def _swap_controller_input(self, input_data: ControllerData) -> ControllerData:
         if not self.config.switched_left_right:
@@ -272,29 +276,35 @@ class QuestOperator(BaseOperator):
             #     )
 
             trigger_pressed = hand.index_trigger > 0.5
-            prev_trigger_pressed = prev_data is not None and prev_data.hand(controller).index_trigger > 0.5
+            released = False
+            # One lock section from reading the re-clutch flag to writing the poses, so that a concurrent
+            # reset_operator_state() either happens before (and this sample re-clutches) or after (and the next does).
+            with self._resource_lock:
+                # after a reset the previous trigger counts as released: a still-held trigger is a new press
+                reclutch = self._reclutch[controller]
+                self._reclutch[controller] = False
+                prev_trigger_pressed = (
+                    not reclutch and prev_data is not None and prev_data.hand(controller).index_trigger > 0.5
+                )
 
-            if trigger_pressed and not prev_trigger_pressed:
-                # trigger just pressed (first data sample with button pressed)
-
-                with self._resource_lock:
+                if trigger_pressed and not prev_trigger_pressed:
+                    # trigger just pressed (first data sample with button pressed)
                     self._offset_pose[controller] = last_controller_pose
                     self._last_controller_pose[controller] = last_controller_pose
 
-            elif not trigger_pressed and prev_trigger_pressed:
-                with self._resource_lock:
+                elif not trigger_pressed and prev_trigger_pressed:
                     self._last_controller_pose[controller] = Pose()
                     self._offset_pose[controller] = Pose()
-                self._reset_origin_to_current(controller)
+                    released = True
 
-            elif trigger_pressed:
-                # button is pressed
-                with self._resource_lock:
+                elif trigger_pressed:
+                    # button is pressed
                     self._last_controller_pose[controller] = last_controller_pose
 
-            # convert from IRIS to RCS gripper logic
-            with self._resource_lock:
+                # convert from IRIS to RCS gripper logic
                 self._grp_pos[controller] = 1.0 - hand.hand_trigger
+            if released:
+                self._reset_origin_to_current(controller)
 
         self._prev_data = input_data
 

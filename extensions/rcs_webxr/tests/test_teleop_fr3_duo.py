@@ -337,3 +337,54 @@ def test_scripted_teleop_session(session: TeleopSession, server: WebXRServer):
     assert [step for step, _ in succeeded] == list(range(success_rows))
     assert [ok for _, ok in succeeded] == [False] * (success_rows - 1) + [True]
     assert [ok for _, ok in failed] == [False] * failure_rows
+
+
+def test_trigger_held_through_success_reset_does_not_jump(session: TeleopSession, server: WebXRServer):
+    """B pressed while the index trigger stays held: after the env reset the robot re-clutches where it is.
+
+    Before the fix, ``QuestOperator`` kept the remembered trigger state across ``reset_operator_state()``, so the
+    first action after the reset was the controller's absolute pose instead of a delta (the TCP jumped about
+    16 cm at about 1 m/s).
+    """
+    gate = session.gate
+    headset = FakeHeadset(server)
+    op = Operator(session, headset)
+    try:
+        headset.wait_for_scene()
+        op.enter()
+        # a hand position close to the frame origin, so that the absolute pose the bug used is reachable for the
+        # arm and shows as a jump (a pose 1 m away would just fail IK and hide it)
+        op.set(pos=(0.08, 0.06, 0.0))
+        gate.run(5)
+        home = session.tcp()
+
+        op.press("A", "start")
+        gate.run(1)
+        op.set(index=1.0)
+        gate.run(2)
+        op.move((0.05, 0.0, 0.0), steps=15)
+        gate.run(5)
+        resets = gate.resets
+        # B with the trigger still held, which stays held through the reset
+        assert op.press("B", "success").last_command == "success"
+        gate.run(1)  # TeleopLoop marks success, resets the env and the operator
+        assert gate.resets == resets + 1
+        mark = len(gate.observations) - 1  # the observation returned by the reset
+        np.testing.assert_allclose(session.tcp().translation(), home.translation(), atol=POS_TOL)
+
+        op.set(index=1.0)  # still held
+        gate.run(SETTLE)
+        assert_holds(session, mark, "trigger held through the reset")
+        np.testing.assert_allclose(session.tcp().translation(), home.translation(), atol=HOLD_BOUND)
+
+        # it keeps following relative motion from where the hand is now
+        op.move((0.0, 0.0, 0.03), steps=15)
+        gate.run(SETTLE)
+        positions = session.tcp_positions(mark)
+        assert np.linalg.norm(np.diff(positions, axis=0), axis=1).max() < 0.01  # no jump while following either
+        np.testing.assert_allclose(session.tcp().translation() - home.translation(), [0.0, 0.0, 0.03], atol=POS_TOL)
+        op.set(index=0.0)
+        gate.run(2)
+        assert headset.statuses[-1].last_command == "success"
+    finally:
+        headset.close()

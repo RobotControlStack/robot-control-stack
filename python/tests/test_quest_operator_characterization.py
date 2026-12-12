@@ -469,16 +469,99 @@ def test_reset_operator_state_resets_poses_grippers_and_requests_origin_reset(h:
     assert h.operator.consume_commands().reset_origin_to_current == {"left": True, "right": True}
 
 
-def test_reset_operator_state_while_trigger_held_uses_identity_offset(h: Harness):
-    # Pinned as-is: the reset clears the offset but not the remembered trigger state, so while the trigger stays
-    # held the next action is the controller pose relative to the identity offset (absolute), not a delta.
+def test_reset_operator_state_while_trigger_held_reclutches(h: Harness):
+    # A trigger still held across the reset counts as a new press: the offset becomes the current pose, so the
+    # first action after the reset is the identity, not the absolute controller pose.
     h.feed(
         packet(right=hand(pos=(0.3, 0.2, 0.1), index=1.0)),
         packet(right=hand(pos=(0.3, 0.2, 0.2), index=1.0)),
     )
     h.operator.reset_operator_state()
     h.feed(packet(right=hand(pos=(0.3, 0.2, 0.25), rot=ROT_Z_90, index=1.0)))
-    assert np.allclose(h.action("right"), [0.3, 0.2, 0.25, *ROT_Z_90])
+    assert np.allclose(h.action("right"), IDENTITY_TQUAT)
+    # and it keeps following relative motion from the new grip point
+    h.feed(packet(right=hand(pos=(0.3, 0.2, 0.3), rot=ROT_Z_90, index=1.0)))
+    assert np.allclose(h.action("right"), [0.0, 0.0, 0.05, *IDENTITY_Q])
+
+
+def test_reset_operator_state_while_both_triggers_held_reclutches_both(h: Harness):
+    h.feed(
+        packet(left=hand(pos=(-0.2, 0.1, 0.0), index=1.0), right=hand(pos=(0.3, 0.2, 0.1), index=1.0)),
+        packet(left=hand(pos=(-0.2, 0.1, 0.1), index=1.0), right=hand(pos=(0.3, 0.2, 0.2), index=1.0)),
+    )
+    h.operator.reset_operator_state()
+    h.feed(packet(left=hand(pos=(-0.1, 0.1, 0.1), index=1.0), right=hand(pos=(0.4, 0.2, 0.2), index=1.0)))
+    actions = h.operator.consume_action()
+    assert np.allclose(actions["left"]["tquat"], IDENTITY_TQUAT)
+    assert np.allclose(actions["right"]["tquat"], IDENTITY_TQUAT)
+    h.feed(packet(left=hand(pos=(-0.1, 0.2, 0.1), index=1.0), right=hand(pos=(0.4, 0.2, 0.3), index=1.0)))
+    actions = h.operator.consume_action()
+    assert np.allclose(actions["left"]["tquat"], [0.0, 0.1, 0.0, *IDENTITY_Q])
+    assert np.allclose(actions["right"]["tquat"], [0.0, 0.0, 0.1, *IDENTITY_Q])
+
+
+def test_reset_operator_state_with_one_trigger_held_leaves_the_other_hand_idle(h: Harness):
+    h.feed(
+        packet(left=hand(pos=(-0.2, 0.1, 0.0)), right=hand(pos=(0.3, 0.2, 0.1), index=1.0)),
+        packet(left=hand(pos=(-0.2, 0.1, 0.1)), right=hand(pos=(0.3, 0.2, 0.2), index=1.0)),
+    )
+    h.operator.reset_operator_state()
+    h.operator.consume_commands()
+    h.feed(packet(left=hand(pos=(-0.1, 0.1, 0.1)), right=hand(pos=(0.4, 0.2, 0.2), index=1.0)))
+    actions = h.operator.consume_action()
+    assert np.allclose(actions["left"]["tquat"], IDENTITY_TQUAT)
+    assert np.allclose(actions["right"]["tquat"], IDENTITY_TQUAT)
+    # the released hand does not request another origin reset on the first sample after the reset
+    assert h.operator.consume_commands().reset_origin_to_current == {}
+    # the left hand starts normally with a later press
+    h.feed(
+        packet(left=hand(pos=(0.0, 0.0, 0.0), index=1.0), right=hand(pos=(0.4, 0.2, 0.2), index=1.0)),
+        packet(left=hand(pos=(0.0, 0.0, 0.1), index=1.0), right=hand(pos=(0.5, 0.2, 0.2), index=1.0)),
+    )
+    actions = h.operator.consume_action()
+    assert np.allclose(actions["left"]["tquat"], [0.0, 0.0, 0.1, *IDENTITY_Q])
+    assert np.allclose(actions["right"]["tquat"], [0.1, 0.0, 0.0, *IDENTITY_Q])
+
+
+def test_reset_operator_state_while_trigger_held_then_release_and_press(h: Harness):
+    h.feed(
+        packet(right=hand(pos=(0.3, 0.2, 0.1), index=1.0)),
+        packet(right=hand(pos=(0.3, 0.2, 0.2), index=1.0)),
+    )
+    h.operator.reset_operator_state()
+    h.operator.consume_commands()
+    h.feed(
+        packet(right=hand(pos=(0.3, 0.2, 0.25), index=1.0)),
+        packet(right=hand(pos=(0.3, 0.2, 0.3), index=0.0)),
+    )
+    assert np.allclose(h.action("right"), IDENTITY_TQUAT)
+    assert h.operator.consume_commands().reset_origin_to_current == {"right": True}
+    h.feed(
+        packet(right=hand(pos=(0.6, 0.0, 0.0), index=1.0)),
+        packet(right=hand(pos=(0.6, 0.1, 0.0), index=1.0)),
+    )
+    assert np.allclose(h.action("right"), [0.0, 0.1, 0.0, *IDENTITY_Q])
+
+
+@pytest.mark.parametrize("button", ["B", "Y"])
+def test_reset_while_trigger_and_button_held_fires_no_extra_command(h: Harness, button: str):
+    # B (success) or Y (failure) pressed with the trigger held; the env resets while both stay held
+    held = {"B": button == "B", "Y": button == "Y"}
+    h.feed(
+        packet(right=hand(pos=(0.3, 0.2, 0.1), index=1.0)),
+        packet(right=hand(pos=(0.3, 0.2, 0.2), index=1.0), B=held["B"], Y=held["Y"]),
+    )
+    cmds = h.operator.consume_commands()
+    assert (cmds.success, cmds.failure) == (button == "B", button == "Y")
+    h.operator.reset_operator_state()
+    h.operator.consume_commands()
+    h.feed(
+        packet(right=hand(pos=(0.3, 0.2, 0.25), index=1.0), B=held["B"], Y=held["Y"]),
+        packet(right=hand(pos=(0.3, 0.2, 0.3), index=1.0), B=held["B"], Y=held["Y"]),
+    )
+    cmds = h.operator.consume_commands()
+    assert (cmds.record, cmds.success, cmds.failure) == (False, False, False)
+    assert np.allclose(h.action("right"), [0.0, 0.0, 0.05, *IDENTITY_Q])
 
 
 def test_reset_operator_state_after_release_then_press_is_relative(h: Harness):
