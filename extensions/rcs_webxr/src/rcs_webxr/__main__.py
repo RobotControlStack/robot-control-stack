@@ -84,11 +84,7 @@ def run_monitor(args: argparse.Namespace, out: TextIO | None = None, stop: threa
     server = WebXRServer(args.host, args.port, tls=not args.no_tls, cert_dir=args.cert_dir)
     with server:
         device = MetaQuest3(args.device, server=server)
-        say(f"Open {server.url} in the headset browser.")
-        for url in server.urls[1:]:
-            say(f"  also reachable at {url}")
-        if server.tls:
-            say("  The certificate is self-signed: accept the browser's warning once.")
+        server.announce(stream, force=True)
         deadline = time.monotonic() + args.duration if args.duration is not None else None
         try:
             _monitor_loop(device, say, stop_event, 1.0 / args.rate, deadline)

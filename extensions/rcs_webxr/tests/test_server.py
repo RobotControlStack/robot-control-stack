@@ -1,5 +1,6 @@
 import dataclasses
 import http.client
+import io
 import logging
 import socket
 import time
@@ -701,3 +702,16 @@ def test_only_operator_input_session_and_alignment_are_used(make_server: MakeSer
         ]
         assert server.last_alignment == examples["alignment"]
     wait_until(lambda: server.operator is None)
+
+
+def test_announce_prints_the_url_once_per_start(web_root: Path):
+    server = WebXRServer("127.0.0.1", 0, tls=False, web_root=web_root)
+    out = io.StringIO()
+    with server:
+        assert server.announce(out)
+        assert not server.announce(out)
+        assert server.announce(out, force=True)
+        assert out.getvalue().count(f"Open {server.url} in the headset browser.") == 2
+        assert "self-signed" not in out.getvalue()
+    with server:  # a new start (maybe on another port) prints again
+        assert server.announce(out)

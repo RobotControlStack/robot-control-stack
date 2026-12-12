@@ -36,12 +36,13 @@ import mimetypes
 import posixpath
 import socket
 import ssl
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TextIO, TypeVar
 from urllib.parse import unquote, urlsplit
 
 import rcs_webxr
@@ -278,6 +279,7 @@ class WebXRServer:
         self._stop_event: asyncio.Event | None = None
         self._start_error: BaseException | None = None
         self._web_root_resolved: Path | None = None
+        self._announced = False
 
         # session state; guarded by _state_lock, changed only in the server thread while it runs
         self._state_lock = threading.RLock()
@@ -354,6 +356,7 @@ class WebXRServer:
                 self._stop_event = None
                 self._port = None
                 self._stopping = False
+                self._announced = False
 
     def __enter__(self) -> "WebXRServer":
         return self.start()
@@ -404,6 +407,24 @@ class WebXRServer:
     def url(self) -> str:
         """The URL to open in the headset browser."""
         return self.urls[0]
+
+    def announce(self, file: TextIO | None = None, *, force: bool = False) -> bool:
+        """Prints the URL to open in the headset browser (and the other URLs), once per start of the server.
+
+        The device, the scene publisher and the command line all call this; only the first call prints, unless
+        ``force``. Returns whether it printed.
+        """
+        with self._lifecycle:
+            if self._announced and not force:
+                return False
+            self._announced = True
+        urls = self.urls
+        lines = [f"Open {urls[0]} in the headset browser."]
+        lines.extend(f"  also reachable at {url}" for url in urls[1:])
+        if self.tls:
+            lines.append("  The certificate is self-signed: accept the browser's warning once.")
+        print("\n".join(lines), file=file if file is not None else sys.stdout, flush=True)
+        return True
 
     def _run(self, ready: threading.Event, ssl_context: ssl.SSLContext | None) -> None:
         loop = asyncio.new_event_loop()
