@@ -394,6 +394,15 @@ a button pressed in the menu does not start a recording; a button that is still 
 does not fire then, only a new press does. In addition, as defence in depth, the browser itself sends
 `index_trigger: 0` for both hands while the menu is open or a reset is pending.
 
+The browser side of the hold, in detail (`web/src/xr/input-gate.ts`):
+
+- While the menu is open or a reset is pending, the browser sends both index triggers as 0 and `A`, `B`, `X`
+  and `Y` as released. Hand triggers, thumbsticks and poses pass through unchanged.
+- A face button that is held across the end of the hold is sent as released until the operator lets go of
+  it, so the end of a hold never looks like a new press to the server.
+- When the hold ends, the browser sends at least one `input` with both index triggers at 0, whatever the
+  operator holds, before the values read from the controllers follow.
+
 ### 8.4 Alignment
 
 The robot frame belongs to the headset. The browser keeps it as a (persistent, if possible) WebXR anchor and
@@ -414,6 +423,21 @@ browser sends no `alignment` for it. `persistent` says whether the frame is stor
 between sessions, so the server only logs `alignment` (and keeps the latest for diagnostics); it has no
 effect on control.
 
+Details of the browser side (`web/src/xr/offset.ts`, `aligned-frame.ts`, `app/controller.ts`):
+
+- **Offset composition.** The six offsets are whole millimetres (x, y, z) and whole degrees (rotations). They
+  are expressed in the placed frame: `frame = placed * T(x, y, z) * Rx(rx) * Ry(ry) * Rz(rz)`, i.e. first a
+  translation along the placed frame's own axes, then intrinsic rotations about x, the new y and the new z.
+  Translations are clamped to ±1 m; angles wrap to (-180°, 180°].
+- The offset is stored together with the persistent anchor handle (per server, in `localStorage`) and
+  restored with it. Grabbing the marker folds the current offset into the placed frame.
+- While a stepper is held, `offset` messages are rate limited; the message sent when the stepper is
+  released is always sent at once (never held back by the rate limit) and carries the final frame.
+- `manual` is sent once it is known whether the frame persists: after the anchor and its persistent handle
+  were created (`persistent: true`), or after that failed or is unavailable (`persistent: false`).
+- The last `alignment` of a running XR session is sent again on a new connection (after `welcome` and the
+  replayed `session` events), so a server that restarts during a session still learns the frame.
+
 ## 9. Feedback, ping and video
 
 - `status` is sent by the server after `welcome` and whenever recording state, last command or text change.
@@ -421,7 +445,9 @@ effect on control.
   in the status line, and a red dot at the edge of the view while `recording` is true.
 - `haptic` asks the browser to vibrate one or both controllers: `pulses` pulses of `duration` seconds at
   `strength`, `gap` seconds apart (`GamepadHapticActuator.pulse` or `playEffect`). The server sends it when
-  recording starts (1 pulse), on success (2 pulses) and on failure (3 pulses), to the operator only.
+  recording starts (1 pulse), on success (2 pulses) and on failure (3 pulses), to the operator only. The
+  browser passes `duration` to `pulse()` in milliseconds (the WebXR/Gamepad API unit). A new `haptic` for a
+  controller replaces the pulses still pending on that controller.
 - `ping`/`pong`: `ping.seq` is chosen by the sender (a counter), `ping.time` is the sender's clock. The
   receiver answers at once with `pong` echoing `seq` and `ping_time` and adding its own clock as `time`. The
   sender computes `rtt = now - pong.ping_time` and may estimate `offset = pong.time - (pong.ping_time + now) / 2`
