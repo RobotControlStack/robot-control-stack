@@ -6,8 +6,9 @@ import type { Page } from "@playwright/test";
 
 import { CameraSender, COLORS, facing, near } from "./helpers/camera-sender";
 import type { Rgb, SenderWindow } from "./helpers/camera-sender";
-import { enterXr, expect, openApp, test } from "./helpers/fixtures";
+import { enterXr, expect, openApp, settledInput, test } from "./helpers/fixtures";
 import { waitUntil } from "./helpers/mock-server";
+import { clickItem } from "./helpers/ui";
 
 interface WindowInfo {
   name: string;
@@ -20,11 +21,14 @@ interface WindowInfo {
   visible: boolean;
   pose: { pos: number[]; rot: number[] };
   width: number;
+  scale: number;
+  moved: boolean;
   pictureLayers: number[];
 }
 
 interface CameraInfo {
   link: string;
+  arrange: { arranging: boolean; hover: string | null; held: string | null };
   answers: number;
   tracks: number;
   windows: WindowInfo[];
@@ -45,6 +49,7 @@ interface EyeProbe {
 
 type CameraHook = {
   info(): CameraInfo;
+  picturePoint(name: string, u: number, v: number): [number, number, number];
   probeXr(name: string, points: readonly (readonly [number, number])[]): Promise<EyeProbe[] | null>;
   lookAt(name: string, distance?: number): void;
   probeDesktop(name: string, points: readonly (readonly [number, number])[]): Probe[];
@@ -303,5 +308,78 @@ test.describe("camera windows", () => {
     const again = await server.connection(1);
     await sender.connect(again, [edges]);
     await expect(page.getByTestId("menu.camera-convergence-head-value")).toHaveText("+5.0 %", { timeout: 10_000 });
+  });
+
+  test("hide and show a window from the menu", async ({ page, server }) => {
+    const conn = await openApp(page, server, { debug: "1" });
+    sender = await CameraSender.open(page.context());
+    await sender.connect(conn, [WRIST]);
+    await waitForFrames(page, "wrist");
+    await expectColors(page, "wrist", QUADRANT_POINTS, QUADRANT_COLORS);
+    const show = page.getByTestId("menu.camera-show-wrist");
+    await expect(show).toHaveAttribute("aria-pressed", "true");
+    await show.click();
+    await expect(show).toHaveAttribute("aria-pressed", "false");
+    expect((await cameraInfo(page)).windows[0]?.visible).toBe(false);
+    // nothing is drawn where the picture was
+    const hidden = await probeDesktop(page, "wrist", QUADRANT_POINTS);
+    expect(hidden.some((p, i) => near(p.rgba, QUADRANT_COLORS[i] as Rgb))).toBe(false);
+    await show.click();
+    await expectColors(page, "wrist", QUADRANT_POINTS, QUADRANT_COLORS);
+  });
+
+  test("arrange mode moves and scales a window, the layout survives a reload and resets", async ({ page, server, quest }) => {
+    // ahead and to the left of the headset, beside the menu (WebXR (-1, 1.6, -1.5))
+    const side: SenderWindow = { ...WRIST, placement: facing([1.5, 1, 1.6], 0.4) };
+    const conn = await openApp(page, server, { debug: "1" });
+    sender = await CameraSender.open(page.context());
+    await sender.connect(conn, [side]);
+    await waitForFrames(page, "wrist");
+    await enterXr(page, conn);
+    // open the menu and switch on "Arrange windows" with the controller ray
+    await quest.setButton("left", 7, 1);
+    await settledInput(conn);
+    await quest.setButton("left", 7, 0);
+    await settledInput(conn);
+    await clickItem(quest, conn, "menu", "camera-arrange");
+    await expect.poll(async () => (await cameraInfo(page)).arrange.arranging).toBe(true);
+    const centre = await page.evaluate(() =>
+      (window as unknown as { rcsWebxr: { camera: CameraHook } }).rcsWebxr.camera.picturePoint("wrist", 0.5, 0.5),
+    );
+    await quest.aimAt("right", [-0.3, 1.0, -0.1], centre);
+    await settledInput(conn);
+    expect((await cameraInfo(page)).arrange.hover).toBe("wrist");
+    // grab, move the controller 0.1 m up, scale up with the thumbstick, release
+    await quest.setButton("right", 0, 1);
+    await settledInput(conn);
+    expect((await cameraInfo(page)).arrange.held).toBe("wrist");
+    await quest.aimAt("right", [-0.3, 1.1, -0.1], [centre[0], centre[1] + 0.1, centre[2]]);
+    await settledInput(conn);
+    await quest.setThumbstick("right", 0, -1);
+    await settledInput(conn);
+    await page.waitForTimeout(300);
+    await quest.setThumbstick("right", 0, 0);
+    await settledInput(conn);
+    await quest.setButton("right", 0, 0);
+    await settledInput(conn);
+    const placed = (await cameraInfo(page)).windows[0];
+    expect(placed?.moved).toBe(true);
+    expect(placed?.pose.pos[2]).toBeCloseTo(1.7, 2);
+    expect(placed?.pose.pos[0]).toBeCloseTo(1.5, 2);
+    expect(placed?.scale).toBeGreaterThan(1.1);
+    expect(placed?.width).toBeCloseTo(0.4 * (placed?.scale ?? 0), 5);
+    expect((await cameraInfo(page)).arrange.held).toBeNull();
+    // the layout is stored per server and window name: after a reload the window comes back where it was put
+    await page.reload();
+    const again = await server.connection(1);
+    await sender.connect(again, [side]);
+    await expect.poll(async () => (await cameraInfo(page)).windows[0]?.moved).toBe(true);
+    const restored = (await cameraInfo(page)).windows[0];
+    expect(restored?.pose.pos[2]).toBeCloseTo(placed?.pose.pos[2] ?? 0, 6);
+    expect(restored?.scale).toBeCloseTo(placed?.scale ?? 0, 6);
+    // "Reset layout" puts it back at the server's placement
+    await page.getByTestId("menu.camera-reset-layout").click();
+    await expect.poll(async () => (await cameraInfo(page)).windows[0]?.pose.pos).toEqual([1.5, 1, 1.6]);
+    expect((await cameraInfo(page)).windows[0]?.scale).toBe(1);
   });
 });

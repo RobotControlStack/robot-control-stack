@@ -1,6 +1,7 @@
 // Connects the app state to the in-headset UI: the menu window follows `AppState.menuOpen`, its status
 // section follows the shell model, and every XR frame feeds the controllers' rays and raw triggers to the
-// panels and, with "Align by hand" active, to the frame marker. Pure; main.ts adds the three.js view
+// panels and, with "Align by hand" active, to the frame marker, or, with "Arrange windows" active, to the
+// camera windows (src/camera/arrange.ts). The two modes exclude each other and end when the menu closes. Pure; main.ts adds the three.js view
 // (src/render/xr-ui-view.ts) and the HTML copy of the menu.
 
 import { Menu } from "../menu/menu";
@@ -16,6 +17,12 @@ import { XrUi } from "../xr/xr-ui";
 import type { UiPanel } from "../xr/xr-ui";
 import type { AppController } from "./controller";
 import { statusEntries } from "./status";
+import { WindowArranger } from "../camera/arrange";
+import type { ArrangeResult } from "../camera/arrange";
+import type { CameraMenuSection } from "../camera/menu-section";
+import type { CameraWindows } from "../camera/windows";
+
+const NO_ARRANGE: ArrangeResult = { hover: null, held: null, move: null, place: null };
 
 export const MENU_PANEL = {
   id: "menu",
@@ -48,6 +55,10 @@ export class UiController {
   readonly #panels: readonly UiPanel[];
   readonly #grabber = new FrameGrabber();
   #marker: MarkerState = "idle";
+  #cameras: { readonly section: CameraMenuSection<unknown>; readonly windows: CameraWindows<unknown> } | null = null;
+  readonly #arranger = new WindowArranger();
+  #arrange: ArrangeResult = NO_ARRANGE;
+  #lastFrame: number | null = null;
 
   constructor(app: AppController, frame: AlignedRobotFrame, hooks: UiHooks) {
     this.#app = app;
@@ -108,9 +119,18 @@ export class UiController {
     frame.onAligned((event) => {
       app.sendAlignment(event);
     });
+    this.menu.events.on("change", () => {
+      if (this.menu.alignByHand) this.#cameras?.section.setArranging(false);
+    });
     app.state.events.on("change", (snapshot) => {
-      if (!snapshot.menuOpen) this.menu.closed();
+      if (!snapshot.menuOpen) {
+        this.menu.closed();
+        this.#cameras?.section.setArranging(false);
+      }
       if (snapshot.xr === "none") {
+        this.#arranger.reset();
+        this.#arrange = NO_ARRANGE;
+        this.#lastFrame = null;
         this.ui.reset();
         this.#grabber.reset();
         this.#marker = "idle";
@@ -144,6 +164,23 @@ export class UiController {
     this.menu.setCameraWindows(section);
   }
 
+  /**
+   * Registers the camera windows: their menu section, and "Arrange windows" (grabbing windows with the
+   * controller rays) in the XR frames.
+   */
+  attachCameras<T>(section: CameraMenuSection<T>, windows: CameraWindows<T>): void {
+    this.#cameras = { section, windows };
+    this.setCameraWindows(section);
+    section.events.on("arrange", (on) => {
+      if (on) this.menu.setAlignByHand(false);
+    });
+  }
+
+  /** What "Arrange windows" did in the last XR frame: the window pointed at or held. */
+  get arrange(): ArrangeResult {
+    return this.#arrange;
+  }
+
   /** One XR frame, after `AppController.onXrFrame` read the gamepads. `now` in s. */
   onXrFrame(sample: FrameSample, now: number): void {
     const state = this.#app.state;
@@ -170,5 +207,28 @@ export class UiController {
     this.#marker = grab.marker;
     if (grab.move !== null) this.frame.moveTo(grab.move);
     if (grab.place !== null) this.frame.place(grab.place);
+    this.#arrangeWindows(sample, now, aligning);
+  }
+
+  #arrangeWindows(sample: FrameSample, now: number, aligning: boolean): void {
+    const cameras = this.#cameras;
+    const dt = this.#lastFrame === null ? 0 : now - this.#lastFrame;
+    this.#lastFrame = now;
+    if (cameras === null) return;
+    const state = this.#app.state;
+    const controls = this.#app.gamepads.state;
+    const r = this.#arranger.update({
+      active: state.inXr && state.menuOpen && !state.resetPending && !aligning && cameras.section.arranging,
+      faceViewer: cameras.section.faceViewer,
+      frame: this.frame.pose,
+      viewer: sample.viewer,
+      windows: cameras.windows.list,
+      left: { ray: sample.left.ray, pointing: this.ui.pointing("left"), stickY: controls.left.thumbstick[1] },
+      right: { ray: sample.right.ray, pointing: this.ui.pointing("right"), stickY: controls.right.thumbstick[1] },
+      dt,
+    });
+    this.#arrange = r;
+    if (r.move !== null) cameras.windows.place(r.move.name, { pose: r.move.pose, scale: r.move.scale }, false);
+    if (r.place !== null) cameras.windows.place(r.place.name, { pose: r.place.pose, scale: r.place.scale }, true);
   }
 }

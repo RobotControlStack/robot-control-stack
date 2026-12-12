@@ -12,6 +12,9 @@ import { panelPoint, pixelToLocal } from "../../../src/xr/placement";
 import type { HandInit } from "../xr/sources";
 import { aimRay, frameSample } from "../xr/sources";
 import { setup } from "./setup";
+import { CameraMenuSection } from "../../../src/camera/menu-section";
+import { CameraWindows } from "../../../src/camera/windows";
+import { videoWindow } from "../camera/fixtures";
 
 const HEAD = { position: [0, 1.6, 0] as [number, number, number] };
 
@@ -227,3 +230,59 @@ describe("UiController", () => {
     expect(ui.metersPerPixel(RESET_PANEL.id)).toBe(RESET_PANEL.metersPerPixel);
   });
 });
+
+describe("UiController camera windows", () => {
+  function withCameras() {
+    const b = build();
+    const windows = new CameraWindows<string>();
+    const section = new CameraMenuSection(windows);
+    b.ui.attachCameras(section, windows);
+    // ahead and to the left of the head, beside where the menu opens (WebXR (-1, 1.6, -1.5))
+    windows.tracks.setWindows([videoWindow("wrist", "0", { placement: { pos: [1.5, 1, 1.6], rot: [0, 0, 0, 1], width: 0.4 } })]);
+    return { ...b, windows, section };
+  }
+  const openMenu = (step: (h?: { left?: HandInit; right?: HandInit }) => void) => {
+    step({ left: { pad: { menu: true } } });
+    step({ left: { pad: { menu: false } } });
+  };
+  const at = (trigger: number): HandInit => ({ pad: { trigger }, ray: aimRay([-0.3, 1.0, -0.1], [-1, 1.6, -1.5]) });
+
+  it("lists the windows in the menu and grabs and moves one while arranging", () => {
+    const { ui, step, windows, section } = withCameras();
+    expect(ui.menu.spec().rows.flatMap((r) => r.items.map((i) => i.id))).toContain("camera-show-wrist");
+    openMenu(step);
+    section.setArranging(true);
+    step({ right: at(0) });
+    expect(ui.arrange.hover).toBe("wrist");
+    step({ right: at(1) });
+    expect(ui.arrange.held).toBe("wrist");
+    // move the controller up 0.1 m: the window follows (RCS +z), not stored until released
+    step({ right: { pad: { trigger: 1 }, ray: aimRay([-0.3, 1.1, -0.1], [-1, 1.7, -1.5]) } });
+    expect(windows.get("wrist")?.pose.pos[2]).toBeCloseTo(1.7);
+    expect(windows.layouts.get("wrist").pose).toBeNull();
+    step({ right: { pad: { trigger: 0 }, ray: aimRay([-0.3, 1.1, -0.1], [-1, 1.7, -1.5]) } });
+    expect(ui.arrange.held).toBeNull();
+    expect(windows.layouts.get("wrist").pose?.pos[2]).toBeCloseTo(1.7);
+  });
+
+  it("does not arrange with the menu closed, and arranging and aligning by hand exclude each other", () => {
+    const { ui, step, section, app } = withCameras();
+    section.setArranging(true);
+    step({ right: at(0) });
+    expect(ui.arrange.hover).toBeNull();
+    openMenu(step);
+    section.setArranging(true);
+    ui.menu.setAlignByHand(true);
+    expect(section.arranging).toBe(false);
+    section.setArranging(true);
+    expect(ui.menu.alignByHand).toBe(false);
+    app.state.closeMenu();
+    expect(section.arranging).toBe(false);
+    openMenu(step);
+    section.setArranging(true);
+    step({ right: at(1) });
+    app.state.xrExited();
+    expect(ui.arrange.held).toBeNull();
+  });
+});
+

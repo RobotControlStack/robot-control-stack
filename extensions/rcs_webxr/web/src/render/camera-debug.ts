@@ -48,7 +48,19 @@ function readPixels(
   });
 }
 
-export function createCameraDebug(view: View, cameraView: CameraView, windows: CameraWindows<MediaStreamTrack>, signalling: VideoSignalling<MediaStreamTrack>) {
+export interface ArrangeInfo {
+  readonly arranging: boolean;
+  readonly hover: string | null;
+  readonly held: string | null;
+}
+
+export function createCameraDebug(
+  view: View,
+  cameraView: CameraView,
+  windows: CameraWindows<MediaStreamTrack>,
+  signalling: VideoSignalling<MediaStreamTrack>,
+  arrange: () => ArrangeInfo,
+) {
   const object = (name: string): CameraWindowObject => {
     const obj = cameraView.objects.get(name);
     if (obj === undefined) throw new RangeError(`no camera window ${name}`);
@@ -81,6 +93,7 @@ export function createCameraDebug(view: View, cameraView: CameraView, windows: C
     info() {
       return {
         link: signalling.state,
+        arrange: arrange(),
         answers: signalling.answers,
         tracks: windows.tracks.trackCount,
         windows: windows.list.map((w) => {
@@ -94,6 +107,9 @@ export function createCameraDebug(view: View, cameraView: CameraView, windows: C
             hasTrack: w.track !== null,
             pose: { pos: [...w.pose.pos], rot: [...w.pose.rot] },
             width: w.width,
+            scale: w.scale,
+            moved: w.moved,
+            convergence: w.convergence,
             frames: obj?.watch.frames ?? 0,
             videoSize: player === null ? null : [player.video.videoWidth, player.video.videoHeight],
             playing: player?.playing ?? false,

@@ -205,7 +205,8 @@ async function main(): Promise<void> {
   // camera windows: WebRTC video negotiated over the socket; a failure here never affects input or the scene
   // the operator's window layout (pose, scale, shown, convergence) is remembered per server, like the alignment
   const cameraWindows = new CameraWindows<MediaStreamTrack>(new LayoutStore(localStorageOrNull(), serverKey(params.wsUrl)));
-  uiController.setCameraWindows(new CameraMenuSection(cameraWindows));
+  const cameraSection = new CameraMenuSection(cameraWindows);
+  uiController.attachCameras(cameraSection, cameraWindows);
   const videoTracks = cameraWindows.tracks;
   const cameraView = new CameraView(view.robotRoot, document.body, cameraWindows);
   const signalling = new VideoSignalling<MediaStreamTrack>({
@@ -288,6 +289,7 @@ async function main(): Promise<void> {
       uiView.sync();
       feedback.onXrFrame(sample);
       feedbackView.sync(feedback);
+      cameraView.setHighlight(uiController.arrange.hover, uiController.arrange.held);
       cameraView.poll(time / 1000);
       view.setMarkerState(uiController.marker);
       view.setRobotFrame(robotFrame.pose);
@@ -305,7 +307,11 @@ async function main(): Promise<void> {
         ? {
             scene: createSceneDebug(view, scene),
             ui: createUiDebug(uiController, uiView, feedback),
-            camera: createCameraDebug(view, cameraView, cameraWindows, signalling),
+            camera: createCameraDebug(view, cameraView, cameraWindows, signalling, () => ({
+              arranging: cameraSection.arranging,
+              hover: uiController.arrange.hover,
+              held: uiController.arrange.held,
+            })),
           }
         : {}),
     },

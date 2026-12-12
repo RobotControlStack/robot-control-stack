@@ -29,6 +29,9 @@ import type { CameraWindow, CameraWindows } from "../camera/windows";
 const TITLE_CANVAS = { width: 1024, height: Math.round((1024 * TITLE_HEIGHT) / (1 + 2 * BORDER)) };
 const COLORS = {
   frame: 0x1a1c22,
+  /** "Arrange windows": pointed at, held */
+  hover: 0xffd040,
+  held: 0x4aa3ff,
   title: "rgba(26, 28, 34, 0.95)",
   text: "#f0f0f0",
   warning: "#ffb020",
@@ -230,6 +233,12 @@ export class CameraWindowObject {
     return true;
   }
 
+  /** Highlights the frame while the window can be grabbed or is held ("Arrange windows"). */
+  setHighlight(state: "idle" | "hover" | "held"): void {
+    const color = state === "held" ? COLORS.held : state === "hover" ? COLORS.hover : COLORS.frame;
+    if (this.frame.material.color.getHex() !== color) this.frame.material.color.setHex(color);
+  }
+
   /** Starts playback again after a refused autoplay (call from a user gesture). */
   retryPlay(): void {
     if (this.#player !== null && !this.#player.playing) this.#player.play();
@@ -332,6 +341,11 @@ export class CameraView {
   get playing(): boolean {
     for (const obj of this.#objects.values()) if (obj.player !== null) return true;
     return false;
+  }
+
+  /** Highlights the window pointed at and the one held in "Arrange windows". */
+  setHighlight(hover: string | null, held: string | null): void {
+    for (const [name, obj] of this.#objects) obj.setHighlight(name === held ? "held" : name === hover ? "hover" : "idle");
   }
 
   /** Retries refused autoplay; call from a user gesture. */
