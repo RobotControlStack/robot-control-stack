@@ -1,0 +1,83 @@
+# Tests of the browser app
+
+Run everything from `extensions/rcs_webxr/web`.
+
+| Command | What |
+| --- | --- |
+| `npm test` | Vitest unit tests (`tests/unit`), in Node, no browser |
+| `npm run coverage` | the same with coverage; fails below 90% line coverage |
+| `npm run test:e2e` | Playwright end-to-end tests (`tests/e2e`) in headless Chromium |
+
+## Unit tests
+
+Logic lives in pure modules (`src/app`, `src/net`, `src/xr`, `src/util`, `src/protocol`) that get the browser
+APIs injected: the WebSocket, timers and clocks in `Connection`, XRFrame-like plain objects in `sampleFrame`,
+XRInputSource-like objects in the gamepad mapper. `tests/unit/fakes.ts` has a fake WebSocket (the test plays
+the server), manually advanced timers and a settable clock; `tests/unit/xr/sources.ts` builds gamepads, XR
+poses and frame samples; `tests/unit/app/setup.ts` builds a complete `AppController` on the fakes.
+
+The DOM and rendering layer (`src/main.ts`, `src/ui`, `src/render`, `src/xr/session.ts`) is excluded from
+coverage and is exercised by the end-to-end tests.
+
+## End-to-end tests
+
+`playwright.config.ts` builds the bundle and serves it with `vite preview` (port 4173; set
+`RCS_WEBXR_E2E_PORT` if that port is taken; an already running server is never reused). Tests run with two
+workers. Each test gets its own mock WebSocket server on a free port, and the page is pointed at it with the
+`?ws=` URL parameter.
+
+### Helpers (`tests/e2e/helpers/`)
+
+- `fixtures.ts`: the `test` object to import instead of Playwright's. Fixtures:
+  - `server`: a `MockServer` started for the test and closed after it. Configure it per `describe` with
+    `test.use({ serverOptions: { ... } })`.
+  - `quest`: installs the emulated Quest 3 into the page before the app loads and returns a `Quest` driver.
+    Tests that do not request it run as a desktop browser without WebXR.
+
+  Helpers: `appUrl(wsUrl, params)`, `openApp(page, server, params)` (open and wait for the handshake),
+  `enterXr(page, conn)`, `clickButton(page, testId)` and `settledInput(conn)`.
+- `mock-server.ts`: `MockServer` speaks the protocol with the app's own codec (`src/protocol/codec.ts`). It
+  answers `hello` with `welcome` (role as requested, mode `simulation`) and a `status`, answers pings, and
+  records every decoded message per connection (`MockConnection.received`, `.inputs`, `.sessions`,
+  `.sessionEvents`, `.of(type)`); frames that fail to decode land in `.invalid`. Options: `welcome`
+  (override fields of `welcome`), `onHello` (take over the handshake; return `false` to skip the default
+  answer, e.g. to close with 4001), `answerPings`. Waiting: `server.connection(i)`, `conn.waitFor(...)`,
+  `conn.nextInput(predicate)`, `conn.waitForSession(event)` (any so far), `conn.nextSession(event)` (only
+  after the call), `conn.waitForClose()`. Send with `conn.send(msg)`, `conn.sendRaw(text)`, close with
+  `conn.closeWith(code, reason)`.
+- `quest.ts`: `installQuest(page)` adds IWER (`iwer/build/iwer.min.js`) and an init script that creates a
+  Meta Quest 3 `XRDevice` and installs it as `navigator.xr`; the device is `window.__iwer`. `Quest` drives
+  it: `setControllerPose`, `setHeadsetPose` (WebXR axes of IWER's global space, which is the app's
+  `local-floor` space), `setButton(hand, index, value)` by xr-standard index, `setThumbstick`,
+  `setConnected`, `setEmulatedPosition`, `recenter` (fires the reference-space `reset`), `setVisibility`,
+  `gripOffset` (IWER's grip offset matrix, to compute expected grip poses).
+
+### IWER details the helpers handle
+
+- IWER's Touch controller layout has no button at index 7; `installQuest` adds the menu button there on the
+  left controller, as the Quest browser reports it.
+- IWER marks every space as emulated, so every pose would have `emulatedPosition: true`, which the app
+  reports as not tracked. `installQuest` clears the flag on the controllers' grip spaces;
+  `setEmulatedPosition(hand, true)` sets it again.
+- While a session runs, IWER's canvas covers the page; click page buttons with `clickButton` (it dispatches
+  the click event) instead of `locator.click()`.
+- IWER updates controllers only while the session is `visible`, and applies changes on the next frame; use
+  `settledInput` to read an input that reflects everything set before.
+
+### Adding tests
+
+Import `test` and `expect` from `./helpers/fixtures`, request the fixtures you need, open the app with
+`openApp`, and assert on what the mock server recorded. New message handling for the mock server goes into
+`onHello` or `conn.send` in the test, or into `MockServer` if several tests need it.
+
+### Against the real Python server
+
+The page connects to `/ws` on its own origin unless `?ws=` names another WebSocket URL. To run a test
+against the real server instead of the mock:
+
+1. Start the server (e.g. `python -m rcs_webxr ... --no-tls`, once it exists) and note its URL.
+2. Either open the app served by the Python server itself (set Playwright's `baseURL` to the server's
+   origin, then `page.goto("/")`), or keep the `vite preview` page and pass the server's WebSocket URL with
+   `page.goto(appUrl("ws://127.0.0.1:8443/ws"))`.
+3. Assert on the Python side (e.g. `MetaQuest3.get_controller_data()`) instead of `MockConnection`; the
+   `quest` fixture and the `Quest` driver work unchanged.

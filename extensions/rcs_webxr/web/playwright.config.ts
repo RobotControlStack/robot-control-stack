@@ -1,11 +1,15 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const baseURL = "http://localhost:4173";
+// Port of the static server for the built app; override with RCS_WEBXR_E2E_PORT when 4173 is taken.
+const port = Number(process.env.RCS_WEBXR_E2E_PORT ?? 4173);
+const baseURL = `http://localhost:${String(port)}`;
 
 export default defineConfig({
   testDir: "tests/e2e",
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
+  // each test starts its own mock WebSocket server on a free port, so tests run in parallel
+  workers: 2,
   reporter: process.env.CI ? "list" : [["list"], ["html", { open: "never" }]],
   use: {
     baseURL,
@@ -15,9 +19,10 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
     // serve the built bundle, as the Python package does
-    command: "npm run build && npm run preview",
+    command: `npm run build && npm run preview -- --port ${String(port)}`,
     url: baseURL,
-    reuseExistingServer: !process.env.CI,
+    // never test against a server some other checkout left running on the port
+    reuseExistingServer: false,
     timeout: 120_000,
   },
 });
