@@ -165,6 +165,9 @@ test.describe("camera windows from the Python server", () => {
     await expectColors(page, "wrist", QUADRANT_POINTS, QUADRANT_COLORS);
     expect((await inboundVideo(page))[0]?.connectionState).toBe("connected");
     expect(await page.evaluate(() => (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs.length)).toBe(2);
+    // the old connection's video element and peer are gone, on both sides
+    expect((await cameraInfo(page)).videoElements).toBe(1);
+    expect(await page.evaluate(() => (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs[0]?.connectionState)).toBe("closed");
   });
 
   test("a camera that stops updating shows no signal, and recovers", async ({ page, backend }) => {
