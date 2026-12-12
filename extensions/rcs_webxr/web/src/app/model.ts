@@ -3,6 +3,7 @@
 
 import type { ConnectionState, RttInfo } from "../net/connection";
 import type { StatusInfo } from "../protocol/codec";
+import type { VideoLinkState } from "../camera/signalling";
 import type { XrPhase } from "./app-state";
 import type { Role } from "./params";
 
@@ -33,6 +34,8 @@ export interface ShellModel {
   readonly inputRate: number | null;
   /** the server's last `status` (recording, last command, text); null before the first */
   readonly status: StatusInfo | null;
+  /** the WebRTC link of the camera windows */
+  readonly video: VideoLinkState;
 }
 
 const CONNECTION_TEXT: Readonly<Record<ConnectionState, string>> = {
@@ -83,6 +86,19 @@ export function xrText(model: Pick<ShellModel, "xr" | "menuOpen" | "resetPending
   if (model.menuOpen) parts.push("menu open");
   if (model.resetPending) parts.push("tracking reset pending");
   return parts.join(", ");
+}
+
+const VIDEO_TEXT: Readonly<Record<VideoLinkState, string>> = {
+  off: "-",
+  connecting: "connecting",
+  connected: "ok",
+  interrupted: "interrupted",
+  failed: "failed",
+};
+
+/** The video link in one word: "-" (no video), "connecting", "ok", "interrupted" or "failed". */
+export function videoText(model: Pick<ShellModel, "video">): string {
+  return VIDEO_TEXT[model.video];
 }
 
 /** Whether a manual "Reconnect" makes sense (no automatic reconnect follows). */

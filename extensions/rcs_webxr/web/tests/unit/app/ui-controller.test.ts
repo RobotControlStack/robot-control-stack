@@ -48,6 +48,7 @@ describe("status entries", () => {
       inputRate: 72.2,
       status: { recording: true, last_command: "start", text: "" },
       mode: "simulation",
+      video: "connected",
     });
     expect(entries.map((e) => [e.id, e.value, e.warning ?? false])).toEqual([
       ["connection", "connected", false],
@@ -55,10 +56,13 @@ describe("status entries", () => {
       ["input-rate", "72 Hz", false],
       ["recording", "on", false],
       ["mode", "simulation", false],
+      ["video", "ok", false],
     ]);
-    const idle = statusEntries({ connection: "waiting", rtt: null, inputRate: null, status: null, mode: null });
+    const idle = statusEntries({ connection: "waiting", rtt: null, inputRate: null, status: null, mode: null, video: "off" });
     expect(idle[0]?.warning).toBe(true);
-    expect(idle.map((e) => e.value).slice(1)).toEqual(["-", "-", "-", "-"]);
+    expect(idle.map((e) => e.value).slice(1)).toEqual(["-", "-", "-", "-", "-"]);
+    const failed = statusEntries({ connection: "connected", rtt: null, inputRate: null, status: null, mode: null, video: "failed" });
+    expect(failed.at(-1)).toMatchObject({ id: "video", value: "failed", warning: true });
     expect(recordingText({ status: { recording: false, last_command: null, text: "" } })).toBe("off");
   });
 });

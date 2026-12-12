@@ -28,6 +28,9 @@ import type { HapticGamepadLike } from "./xr/haptics";
 import { sampleFrame } from "./xr/sample";
 import type { XrInputSourceLike } from "./xr/sample";
 import { XrSessionManager } from "./xr/session";
+import { webrtcPeerFactory } from "./camera/peer-webrtc";
+import { VideoSignalling } from "./camera/signalling";
+import { WindowTracks } from "./camera/track-map";
 
 async function immersiveArSupported(): Promise<boolean> {
   const xr = navigator.xr;
@@ -182,11 +185,33 @@ async function main(): Promise<void> {
   scene.events.on("buildError", (error) => {
     console.error("rcs_webxr: building the scene failed", error);
   });
+  // camera windows: WebRTC video negotiated over the socket; a failure here never affects input or the scene
+  const videoTracks = new WindowTracks<MediaStreamTrack>();
+  const signalling = new VideoSignalling<MediaStreamTrack>({
+    createPeer: webrtcPeerFactory(),
+    send: (msg) => connection.send(msg),
+  });
+  signalling.events.on("state", (state) => {
+    app.setVideoState(state);
+  });
+  signalling.events.on("track", ({ mid, track }) => {
+    videoTracks.addTrack(mid, track);
+  });
+  signalling.events.on("reset", () => {
+    videoTracks.clearTracks();
+  });
+  signalling.events.on("error", (err) => {
+    console.warn(`rcs_webxr: video: ${err.message}`);
+  });
   connection.events.on("message", (msg) => {
     scene.handle(msg);
+    if (signalling.handle(msg)) return;
+    if (msg.type === "video_windows") videoTracks.setWindows(msg.windows);
   });
   connection.events.on("closed", () => {
     scene.connectionLost();
+    signalling.connectionLost();
+    videoTracks.clear();
   });
   robotFrame.onChange((pose) => {
     // in XR the frame loop renders (and places the robot frame) every frame anyway

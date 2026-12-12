@@ -2,7 +2,7 @@
 // decisions are made in app/model.ts and app/controller.ts.
 
 import type { ResetAnswer } from "../app/app-state";
-import { canEnterXr, canReconnect, connectionText, inputRateText, roleText, rttText, xrText } from "../app/model";
+import { canEnterXr, canReconnect, connectionText, inputRateText, roleText, rttText, videoText, xrText } from "../app/model";
 import type { ShellModel } from "../app/model";
 import type { StatusLine } from "../app/status";
 import { APP_TITLE } from "../title";
@@ -66,6 +66,7 @@ export class ShellView {
       ["input-rate", "Input rate"],
       ["menu-presses", "Menu presses"],
       ["scene", "Scene"],
+      ["video", "Video"],
     ] as const) {
       const value = el(doc, "dd", { testId: key, text: "-" });
       table.append(el(doc, "dt", { text: label }), value);
@@ -185,6 +186,8 @@ export class ShellView {
     this.root.dataset.xr = model.xr;
     this.#set("menu-presses", String(model.menuPresses));
     this.#set("input-rate", inputRateText(model));
+    this.#set("video", videoText(model));
+    this.root.dataset.video = model.video;
     this.#enterXr.disabled = !canEnterXr(model);
     this.#exitXr.disabled = model.xr === "none";
     this.#reconnect.hidden = !canReconnect(model);

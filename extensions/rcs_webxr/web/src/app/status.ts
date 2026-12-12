@@ -4,7 +4,7 @@
 
 import { textRow } from "../panel/layout";
 import type { PanelRow, PanelSpec } from "../panel/layout";
-import { connectionText, inputRateText, rttText } from "./model";
+import { connectionText, inputRateText, rttText, videoText } from "./model";
 import type { ShellModel } from "./model";
 
 export interface StatusEntry {
@@ -22,9 +22,9 @@ export function recordingText(model: Pick<ShellModel, "status">): string {
   return model.status.recording ? "on" : "off";
 }
 
-/** The status section of the menu: connection, round-trip time, input rate, recording state, mode. */
+/** The status section of the menu: connection, round-trip time, input rate, recording state, mode, video. */
 export function statusEntries(
-  model: Pick<ShellModel, "connection" | "rtt" | "inputRate" | "status" | "mode">,
+  model: Pick<ShellModel, "connection" | "rtt" | "inputRate" | "status" | "mode" | "video">,
 ): StatusEntry[] {
   return [
     { id: "connection", label: "Connection", value: connectionText(model), warning: model.connection !== "connected" },
@@ -32,6 +32,7 @@ export function statusEntries(
     { id: "input-rate", label: "Input rate", value: inputRateText(model) },
     { id: "recording", label: "Recording", value: recordingText(model) },
     { id: "mode", label: "Mode", value: model.mode ?? "-" },
+    { id: "video", label: "Video", value: videoText(model), warning: model.video === "failed" || model.video === "interrupted" },
   ];
 }
 

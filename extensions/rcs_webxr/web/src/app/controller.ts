@@ -20,6 +20,7 @@ import type { ShellModel } from "./model";
 import type { PageParams } from "./params";
 import type { HapticCommand, Input } from "../protocol/codec";
 import type { AlignmentEvent } from "../xr/aligned-frame";
+import type { VideoLinkState } from "../camera/signalling";
 
 export interface AppControllerOptions {
   readonly params: PageParams;
@@ -85,6 +86,7 @@ export class AppController {
       menuPresses: 0,
       inputRate: null,
       status: null,
+      video: "off",
     };
     const conn = this.connection.events;
     conn.on("state", (state) => {
@@ -222,6 +224,11 @@ export class AppController {
         },
       }),
     );
+  }
+
+  /** The camera windows' WebRTC link changed (src/camera/signalling.ts); shown in the status. */
+  setVideoState(video: VideoLinkState): void {
+    if (video !== this.#model.video) this.#update({ video });
   }
 
   /** Answer to the tracking-reset pop-up; returns false if no reset is pending. */

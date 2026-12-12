@@ -20,6 +20,15 @@ describe("AppController shell model", () => {
     });
   });
 
+  it("shows the video link state and reports only changes", () => {
+    const { app, changes } = setup("viewer");
+    expect(app.model.video).toBe("off");
+    app.setVideoState("connecting");
+    app.setVideoState("connecting");
+    app.setVideoState("connected");
+    expect(changes.map((m) => m.video)).toEqual(["connecting", "connected"]);
+  });
+
   it("follows the connection through welcome, pong and close", () => {
     const { app, sockets, timers } = setup("viewer");
     app.start();

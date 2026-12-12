@@ -8,6 +8,7 @@ import {
   inputRateText,
   roleText,
   rttText,
+  videoText,
   xrText,
 } from "../../../src/app/model";
 import type { ShellModel } from "../../../src/app/model";
@@ -29,6 +30,7 @@ const BASE: ShellModel = {
   menuPresses: 0,
   inputRate: null,
   status: null,
+  video: "off",
 };
 
 describe("shell model", () => {
@@ -64,5 +66,13 @@ describe("shell model", () => {
     expect(xrText({ xr: "hidden", menuOpen: true, resetPending: true })).toBe(
       "in AR, hidden, menu open, tracking reset pending",
     );
+  });
+
+  it("names the video link state", () => {
+    expect(videoText({ video: "off" })).toBe("-");
+    expect(videoText({ video: "connecting" })).toBe("connecting");
+    expect(videoText({ video: "connected" })).toBe("ok");
+    expect(videoText({ video: "interrupted" })).toBe("interrupted");
+    expect(videoText({ video: "failed" })).toBe("failed");
   });
 });
