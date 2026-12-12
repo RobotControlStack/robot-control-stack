@@ -255,6 +255,50 @@ def test_feed_paces_at_max_rate_and_repeats_the_last_image():
     run(main)
 
 
+def test_feed_stops_repeating_a_stale_image_and_restarts_with_a_keyframe():
+    """A camera that stops delivering must not look live: after ``stale_after`` s without a new image the feed
+    sends nothing (the browser then shows "no signal"); the next image restarts the stream with a keyframe.
+
+    Regression: the feed repeated the last image forever, so a stalled camera showed a frozen picture in the
+    headset that the browser could not tell from a live one (found by the end-to-end test against the real
+    server, ``real/video.spec.ts``)."""
+
+    async def main() -> None:
+        feed = VideoFeed(config(max_rate=50.0), stale_after=0.3)
+        track = Collector(feed)
+        track.start(H264)
+        feed.update(solid(RED))
+        await asyncio.sleep(0.6)
+        assert feed.stalled
+        sent = len(track.received)
+        assert 8 <= sent <= 20, sent  # about 0.3 s at 50 fps, then nothing
+        await asyncio.sleep(0.3)
+        assert len(track.received) == sent
+        assert track.received[-1][0] - track.received[0][0] < 0.45
+        feed.update(solid(BLUE))
+        await asyncio.sleep(0.15)
+        assert not feed.stalled
+        resumed = track.received[sent:]
+        assert resumed and resumed[0][1].is_keyframe
+        # a browser that starts receiving later gets the newest image for stale_after again, even if it is old
+        await asyncio.sleep(0.5)
+        assert feed.stalled
+        late = Collector(feed)
+        late.start(H264)
+        await asyncio.sleep(0.15)
+        assert late.received and late.received[0][1].is_keyframe
+        track.stop()
+        late.stop()
+        await feed.aclose()
+
+    run(main)
+
+
+def test_feed_rejects_a_non_positive_stale_time():
+    with pytest.raises(ValueError, match="stale_after"):
+        VideoFeed(config(), stale_after=0.0)
+
+
 def test_feed_encodes_once_for_all_tracks_of_a_codec_and_keyframes_a_new_track():
     async def main() -> None:
         feed = VideoFeed(config(max_rate=30.0))

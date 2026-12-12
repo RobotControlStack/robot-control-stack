@@ -11,6 +11,10 @@ The pieces, from the camera to the browser:
   ``StreamConfig.max_width`` (per eye; a stereo window joins left and right side by side first), converts it to
   YUV 4:2:0 with PyAV and encodes it, all in a worker thread, so the event loop stays free for the input path.
   Timestamps are on the 90 kHz RTP video clock, from the wall clock time of the tick.
+* The previous image is repeated for at most ``STALE_IMAGE_AFTER`` seconds (counted from when it arrived, or from
+  when a browser started receiving, whichever is later). A camera that stops delivering therefore stops the
+  stream, and the browser shows "no signal" for the window (after one second without frames) instead of a
+  frozen picture that looks live. The next image starts the stream again, with a keyframe.
 * The feed encodes **once per codec** for all browsers and hands the encoded packets to one
   :class:`EncodedVideoTrack` per browser; aiortc only packetizes and encrypts them. A browser that falls behind
   loses packets up to the next keyframe (and asks for one); it never slows down the feed or the other browsers.
@@ -100,6 +104,8 @@ MIN_FORCED_KEYFRAME_INTERVAL = 0.25
 MAX_QUEUED_PACKETS = 4
 #: Threads of one x264 encoder (sliced threads with zerolatency: they add no latency).
 ENCODER_THREADS = 2
+#: Seconds the newest image is repeated when no new one arrives; then nothing is sent until the next image.
+STALE_IMAGE_AFTER = 1.5
 
 
 def output_size(width: int, height: int, max_width: int) -> tuple[int, int]:
@@ -315,6 +321,7 @@ class VideoFeed:
             eye's image as captured (images of another size are scaled to it), ``stereo`` whether frames are
             left and right side by side.
         executor: where images are converted and encoded; by default the event loop's default executor.
+        stale_after: seconds the newest image is repeated without a new one (see the module documentation).
 
     :meth:`update` and :meth:`update_pair` are thread-safe and cheap (one copy of the image). Everything else
     runs in the event loop of the server.
@@ -324,7 +331,12 @@ class VideoFeed:
         self,
         config: StreamConfig,
         executor: Callable[[], concurrent.futures.Executor | None] | None = None,
+        stale_after: float = STALE_IMAGE_AFTER,
     ) -> None:
+        if stale_after <= 0:
+            msg = f"stale_after must be positive, got {stale_after}"
+            raise ValueError(msg)
+        self.stale_after = stale_after
         self._lock = threading.Lock()
         self._config = config
         self._config_version = 0
@@ -337,6 +349,10 @@ class VideoFeed:
         self._keyframe_requested = False
         self._last_forced_keyframe = -1e9
         self._last_pts = -1
+        #: time.time() when a browser last started receiving; repeats count from here at the earliest
+        self._subscribed_at = 0.0
+        #: no frame is sent because the newest image is older than stale_after
+        self.stalled = False
         self._closed = False
         self._errors_logged: set[str] = set()
         self._size_warned = False
@@ -426,6 +442,7 @@ class VideoFeed:
         if track not in tracks:
             tracks.append(track)
         self._keyframe_requested = True
+        self._subscribed_at = time.time()
         if not self.running:
             self._task = asyncio.get_running_loop().create_task(self._run(), name=f"rcs_webxr-video-{self.name}")
 
@@ -482,7 +499,7 @@ class VideoFeed:
             with self._lock:
                 current = self._input
                 version = self._config_version
-            if current is None or not self._subscribers:
+            if current is None or not self._subscribers or self._is_stale(current):
                 continue
             try:
                 key = (current.seq, version)
@@ -500,6 +517,22 @@ class VideoFeed:
                 for track in list(self._subscribers.get(codec, ())):
                     track.deliver(codec_packets)
         self._task = None
+
+    def _is_stale(self, current: _Input) -> bool:
+        """Whether ``current`` is too old to be repeated (logs when the stream stops and starts again)."""
+        stale = time.time() - max(current.time, self._subscribed_at) > self.stale_after
+        if stale != self.stalled:
+            self.stalled = stale
+            if stale:
+                logger.info(
+                    "window %r: no new image for %.1f s; sending nothing until the next one",
+                    self.name,
+                    self.stale_after,
+                )
+            else:
+                self._keyframe_requested = True  # the browser may have dropped its reference frames meanwhile
+                logger.info("window %r: images arrive again", self.name)
+        return stale
 
     def _encoder(self, codec: Codec, config: StreamConfig) -> VideoEncoder:
         encoder = self._encoders.get(codec)
