@@ -144,3 +144,165 @@ def test_manager_streams_reach_the_headset(server: WebXRServer, headsets: Callab
     streamer.update_cv_image(quadrants(320, 240))
     headset = headsets()
     assert_quadrants(headset.wait_video_frame("front").image)
+
+
+def test_stereo_window_red_left_blue_right(server: WebXRServer, headsets: Callable[..., FakeHeadset]):
+    manager = VideoStreamerManager(server=server)
+    left = manager.create_streamer("head_camera_left", 320, 240)
+    right = manager.create_streamer("head_camera_right", 320, 240)
+    headset = headsets()
+    left.update_cv_image(solid(RED, 320, 240))
+    right.update_cv_image(solid(BLUE, 320, 240))
+    frame = headset.wait_video_frame("head")
+    assert frame.image.shape == (240, 640, 3)  # one track: left | right
+    assert_color(mean_color(frame.image, slice(None), slice(0, 300)), RED)
+    assert_color(mean_color(frame.image, slice(None), slice(340, 640)), BLUE)
+    [window] = headset.video_windows or ()
+    assert (window.name, window.width, window.height, window.stereo) == ("head", 320, 240, True)
+    assert window.track_id == frame.mid
+
+
+def test_a_right_eye_of_another_size_is_scaled_to_the_left(
+    server: WebXRServer, headsets: Callable[..., FakeHeadset], caplog: pytest.LogCaptureFixture
+):
+    manager = VideoStreamerManager(server=server)
+    stereo = manager.create_stereo_streamer("zed", 320, 240)
+    headset = headsets()
+    stereo.update_cv_images(solid(RED, 320, 240), solid(BLUE, 160, 100))
+    frame = headset.wait_video_frame("zed")
+    assert frame.image.shape == (240, 640, 3)
+    assert_color(mean_color(frame.image, slice(None), slice(340, 640)), BLUE)
+    assert sum("differs in size" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_window_list_matches_the_tracks(server: WebXRServer, headsets: Callable[..., FakeHeadset]):
+    manager = VideoStreamerManager(server=server, max_width=320)
+    colors = {"left_wrist": RED, "right_wrist": GREEN, "side": BLUE}
+    for name, color in colors.items():
+        manager.create_streamer(f"{name}_camera", 640, 360).update_cv_image(solid(color, 640, 360))
+    headset = headsets()
+    for name, color in colors.items():
+        frame = headset.wait_video_frame(name)
+        assert frame.image.shape == (180, 320, 3)
+        assert_color(whole(frame.image), color)
+    windows = {w.name: w for w in headset.video_windows or ()}
+    assert set(windows) == set(colors)
+    assert len({w.track_id for w in windows.values()}) == 3
+    for name in colors:
+        assert headset.wait_video_frame(name).mid == windows[name].track_id
+        assert (windows[name].width, windows[name].height, windows[name].stereo) == (320, 180, False)
+
+
+def test_a_window_added_later_arrives_while_the_old_one_continues(
+    server: WebXRServer, headsets: Callable[..., FakeHeadset]
+):
+    manager = VideoStreamerManager(server=server)
+    first = manager.create_streamer("a_camera", 64, 48)
+    first.update_cv_image(solid(RED))
+    headset = headsets()
+    headset.wait_video_frame("a")
+    offers = len(headset.offers)
+    second = manager.create_streamer("b_camera", 64, 48)
+    second.update_cv_image(solid(BLUE))
+    assert_color(whole(headset.wait_video_frame("b").image), BLUE)
+    assert len(headset.offers) == offers + 1  # renegotiated
+    before = headset.video_frame_counts["a"]
+    frame = headset.wait_video_frame("a")
+    assert frame.index > before
+    assert_color(whole(frame.image), RED)
+
+
+def test_a_mono_eye_becomes_a_stereo_window(server: WebXRServer, headsets: Callable[..., FakeHeadset]):
+    manager = VideoStreamerManager(server=server)
+    left = manager.create_streamer("head_camera_left", 64, 48)
+    left.update_cv_image(solid(RED))
+    headset = headsets()
+    assert headset.wait_video_frame("head").image.shape == (48, 64, 3)
+    right = manager.create_streamer("head_camera_right", 64, 48)
+    headset.wait_until(lambda h: h.video_windows and h.video_windows[0].stereo)
+    deadline = time.monotonic() + TIMEOUT
+    frame = None
+    while time.monotonic() < deadline:
+        left.update_cv_image(solid(RED))
+        right.update_cv_image(solid(BLUE))
+        frame = headset.wait_video_frame("head")
+        if frame.image.shape[1] == 128:
+            break
+    assert frame is not None and frame.image.shape == (48, 128, 3)
+    assert_color(mean_color(frame.image, slice(None), slice(72, 128)), BLUE)
+
+
+def test_viewers_receive_video_too(server: WebXRServer, headsets: Callable[..., FakeHeadset]):
+    feed = server.video.add_window(StreamConfig(name="cam", width=64, height=48))
+    feed.update(solid(GREEN))
+    operator = headsets()
+    viewer = headsets(role="viewer")
+    assert viewer.role == "viewer"
+    assert_color(whole(viewer.wait_video_frame("cam").image), GREEN)
+    assert_color(whole(operator.wait_video_frame("cam").image), GREEN)
+    assert feed.subscriber_count == 2
+    assert len(feed._encoders) == 1  # encoded once for both
+
+
+def test_slow_or_absent_consumers_never_block_the_caller_or_the_input_path(
+    server: WebXRServer, headsets: Callable[..., FakeHeadset]
+):
+    from rcs_webxr import protocol
+
+    arrivals: list[float] = []  # server receive time minus headset send time, s
+    server.on_message(protocol.Input, lambda _c, msg: arrivals.append(time.time() - msg.timestamp))
+    manager = VideoStreamerManager(server=server, max_width=1280, bitrate=3_000_000)
+    streamers = [manager.create_streamer(f"cam{i}_camera", 1280, 720) for i in range(3)]
+    rng = np.random.default_rng(0)
+    noise = (rng.random((720, 1280, 3)) * 255).astype(np.uint8)  # hard to encode
+    headset = headsets()  # receives and decodes
+    headsets(video=False, role="viewer")  # never answers its offers
+    stalled = headsets(role="viewer")
+    stalled.pause_reading()  # stops reading the WebSocket
+    call_times = []
+    start = time.monotonic()
+    i = 0
+    while time.monotonic() - start < 3.0:
+        for streamer in streamers:
+            t0 = time.perf_counter()
+            streamer.update_cv_image(np.roll(noise, 8 * i, axis=1))
+            call_times.append(time.perf_counter() - t0)
+        headset.send_input()
+        i += 1
+        time.sleep(1 / 30)
+    assert max(call_times) < 0.05, f"update_cv_image took up to {1000 * max(call_times):.1f} ms"
+    wait_until(lambda: len(arrivals) >= i - 1)
+    assert max(arrivals) < 0.1, f"input took up to {1000 * max(arrivals):.0f} ms to arrive"
+    assert headset.wait_video_frame("cam2").image.shape == (720, 1280, 3)
+    stalled.resume_reading()
+
+
+def _open_fds() -> int:
+    import os
+
+    return len(os.listdir("/proc/self/fd"))
+
+
+def test_stopping_the_server_closes_everything(make_server: Callable[..., WebXRServer]):
+    fds = _open_fds()
+    server = make_server()
+    manager = VideoStreamerManager(server=server)
+    manager.create_stereo_streamer("head", 64, 48).update_cv_images(solid(RED), solid(BLUE))
+    manager.create_streamer("wrist_camera", 64, 48).update_cv_image(solid(GREEN))
+    headset = FakeHeadset(server, video=True, timeout=TIMEOUT)
+    viewer = FakeHeadset(server, video=True, role="viewer", timeout=TIMEOUT)
+    try:
+        headset.wait_video_frame("head")
+        viewer.wait_video_frame("wrist")
+        assert any(t.name.startswith("rcs_webxr-video") for t in threading.enumerate())
+    finally:
+        server.stop()
+        headset.close()
+        viewer.close()
+    feeds = server.video.feeds
+    assert feeds and not any(feed.running for feed in feeds)
+    assert server.video.peer_count == 0
+    deadline = time.monotonic() + 5.0
+    while _open_fds() > fds and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert _open_fds() <= fds, "sockets or files left open"
