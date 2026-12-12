@@ -3,6 +3,7 @@
 
 import "./style.css";
 
+import type { ResetAnswer } from "./app/app-state";
 import { AppController } from "./app/controller";
 import { parseParams } from "./app/params";
 import { UiController } from "./app/ui-controller";
@@ -96,7 +97,7 @@ async function main(): Promise<void> {
       connection.reconnect();
     },
     acknowledgeReset: (answer) => {
-      app.acknowledgeReset(answer);
+      uiController.acknowledgeReset(answer);
     },
   });
   shell.render(app.model);
@@ -217,7 +218,7 @@ async function main(): Promise<void> {
   Object.assign(window, {
     rcsWebxr: {
       app,
-      acknowledgeReset: app.acknowledgeReset.bind(app),
+      acknowledgeReset: (answer: ResetAnswer) => uiController.acknowledgeReset(answer),
       // scene internals for the end-to-end tests, only with ?debug=1
       ...(params.debug ? { scene: createSceneDebug(view, scene), ui: createUiDebug(uiController, uiView) } : {}),
     },

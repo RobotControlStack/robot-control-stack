@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { MENU_PANEL, UiController } from "../../../src/app/ui-controller";
+import { MENU_PANEL, RESET_PANEL, UiController } from "../../../src/app/ui-controller";
+import { RESET_IDS } from "../../../src/menu/reset-popup";
 import { recordingText, statusEntries } from "../../../src/app/status";
 import { MENU_IDS } from "../../../src/menu/menu";
 import { AlignedRobotFrame } from "../../../src/xr/aligned-frame";
@@ -14,11 +15,11 @@ import { setup } from "./setup";
 
 const HEAD = { position: [0, 1.6, 0] as [number, number, number] };
 
-function menuItemPoint(ui: UiController, id: string): [number, number, number] {
-  const p = ui.ui.panel(MENU_PANEL.id);
+function menuItemPoint(ui: UiController, id: string, panel: string = MENU_PANEL.id): [number, number, number] {
+  const p = ui.ui.panel(panel);
   const box = findBox(p.layout, id);
   if (box === null || p.placement === null) throw new Error(`${id} not shown`);
-  const [x, y] = pixelToLocal(box.x + box.w / 2, box.y + box.h / 2, p.layout.width, p.layout.height, MENU_PANEL.metersPerPixel);
+  const [x, y] = pixelToLocal(box.x + box.w / 2, box.y + box.h / 2, p.layout.width, p.layout.height, ui.metersPerPixel(panel));
   return [...panelPoint(p.placement, x, y)];
 }
 
@@ -183,5 +184,42 @@ describe("UiController", () => {
     expect(store.load().keepLevel).toBe(true);
     ui.menu.setAlignByHand(true);
     expect(store.load().keepLevel).toBe(true);
+  });
+
+  it("shows the reset pop-up alone and answers it with the ray: Frame is still correct", () => {
+    const { ui, app, step, socket } = build();
+    step({ left: { pad: { menu: true } } });
+    step();
+    app.state.trackingReset();
+    step();
+    expect(ui.ui.panel(RESET_PANEL.id).visible).toBe(true);
+    expect(ui.ui.panel(MENU_PANEL.id).visible).toBe(false);
+    const ray = aimRay([0.2, 1.3, -0.1], menuItemPoint(ui, RESET_IDS.frameOk, RESET_PANEL.id));
+    step({ right: { pad: { trigger: 1 }, ray } });
+    step({ right: { pad: { trigger: 0 }, ray } });
+    expect(app.state.resetPending).toBe(false);
+    step();
+    expect(ui.ui.panel(RESET_PANEL.id).visible).toBe(false);
+    // the menu was open before and is shown again
+    expect(ui.ui.panel(MENU_PANEL.id).visible).toBe(true);
+    expect(socket.messagesOf("session").map((m) => [m.event, m.reset_answer])).toEqual([
+      ["xr_entered", null],
+      ["menu_opened", null],
+      ["tracking_reset", null],
+      ["reset_acknowledged", "frame_ok"],
+    ]);
+  });
+
+  it("Realign now opens the menu with Align by hand active", () => {
+    const { ui, app, step } = build();
+    app.state.trackingReset();
+    step();
+    expect(ui.acknowledgeReset("realign")).toBe(true);
+    expect(app.state.menuOpen).toBe(true);
+    expect(ui.menu.alignByHand).toBe(true);
+    expect(ui.acknowledgeReset("realign")).toBe(false);
+    step();
+    expect(ui.ui.panel(MENU_PANEL.id).visible).toBe(true);
+    expect(ui.metersPerPixel(RESET_PANEL.id)).toBe(RESET_PANEL.metersPerPixel);
   });
 });

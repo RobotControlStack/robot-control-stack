@@ -4,6 +4,8 @@
 // (src/render/xr-ui-view.ts) and the HTML copy of the menu.
 
 import { Menu } from "../menu/menu";
+import { RESET_SPEC, resetAnswer } from "../menu/reset-popup";
+import type { ResetAnswer } from "./app-state";
 import type { MenuSection } from "../menu/menu";
 import type { AlignedRobotFrame } from "../xr/aligned-frame";
 import type { AlignmentStore } from "../xr/alignment-store";
@@ -21,6 +23,14 @@ export const MENU_PANEL = {
   metersPerPixel: 0.0005,
   distance: 0.6,
   drop: 0.15,
+} as const;
+
+export const RESET_PANEL = {
+  id: "reset",
+  /** 800 px wide: 0.4 m */
+  metersPerPixel: 0.0005,
+  distance: 0.5,
+  drop: 0.1,
 } as const;
 
 export interface UiHooks {
@@ -65,7 +75,16 @@ export class UiController {
         menu.handle(ev);
       },
     };
-    this.#panels = [menuPanel];
+    const resetPanel: UiPanel = {
+      ...RESET_PANEL,
+      spec: () => RESET_SPEC,
+      handle: (ev) => {
+        const answer = resetAnswer(ev);
+        if (answer !== null) this.acknowledgeReset(answer);
+      },
+    };
+    // the pop-up first: it is shown alone (the menu hides while a reset is pending)
+    this.#panels = [resetPanel, menuPanel];
     this.ui = new XrUi(this.#panels);
     this.menu.setStatus(statusEntries(app.model));
     app.events.on("change", (model) => {
@@ -110,6 +129,16 @@ export class UiController {
     return this.#panels.find((p) => p.id === id)?.metersPerPixel ?? MENU_PANEL.metersPerPixel;
   }
 
+  /**
+   * Answers the tracking-reset pop-up. "Realign now" opens the menu with "Align by hand" active. Returns
+   * false if no reset was pending.
+   */
+  acknowledgeReset(answer: ResetAnswer): boolean {
+    if (!this.#app.acknowledgeReset(answer)) return false;
+    if (answer === "realign") this.menu.setAlignByHand(true);
+    return true;
+  }
+
   /** Registers the camera-window section of the menu (null removes it). */
   setCameraWindows(section: MenuSection | null): void {
     this.menu.setCameraWindows(section);
@@ -125,7 +154,10 @@ export class UiController {
       viewer: sample.viewer,
       left: { ray: sample.left.ray, trigger: controls.left.index_trigger },
       right: { ray: sample.right.ray, trigger: controls.right.index_trigger },
-      visible: { [MENU_PANEL.id]: state.inXr && state.menuOpen },
+      visible: {
+        [RESET_PANEL.id]: state.inXr && state.resetPending,
+        [MENU_PANEL.id]: state.inXr && state.menuOpen && !state.resetPending,
+      },
       pointing: aligning,
     });
     const grab = this.#grabber.update({

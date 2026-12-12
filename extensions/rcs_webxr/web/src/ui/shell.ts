@@ -10,7 +10,7 @@ export interface ShellActions {
   readonly enterXr: () => void;
   readonly exitXr: () => void;
   readonly reconnect: () => void;
-  /** answers the tracking-reset pop-up (debug panel until the in-headset pop-up exists) */
+  /** answers the tracking-reset pop-up (debug copy of the in-headset pop-up) */
   readonly acknowledgeReset: (answer: ResetAnswer) => void;
 }
 
@@ -95,7 +95,7 @@ export class ShellView {
     menu.append(this.menu);
     panel.append(menu);
 
-    // debug panel: controls that will live in the headset (reset pop-up) once that UI exists
+    // debug panel: answers to the reset pop-up, for the desktop page and the tests
     const debug = el(doc, "details", { className: "debug", testId: "debug" });
     debug.open = true;
     debug.append(el(doc, "summary", { text: "Debug" }));

@@ -21,6 +21,7 @@ export function createUiDebug(controller: UiController, view: XrUiView) {
         width: p.width,
         height: p.height,
         items: p.layout.boxes.map((b) => b.item.id),
+        buttons: p.layout.boxes.filter((b) => b.item.kind === "button" || b.item.kind === "toggle").map((b) => b.item.id),
         hover: [...p.hover],
         pressed: [...p.pressed],
         draws: view.draws(id),
