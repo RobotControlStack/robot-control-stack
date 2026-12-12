@@ -132,3 +132,59 @@ def test_commands_show_in_the_headset(operator: QuestOperator):
         with FakeHeadset(server, role="viewer") as viewer:
             assert viewer.wait_for(protocol.Status).status.last_command == "failure"
             assert viewer.haptics == []
+
+
+def _rgb(color: tuple[int, int, int], width: int = 128, height: int = 96) -> np.ndarray:
+    image = np.zeros((height, width, 3), dtype=np.uint8)
+    image[:] = color
+    return image
+
+
+def test_display_cameras_shows_wrist_windows_and_a_stereo_head_window(operator: QuestOperator):
+    """The frames of an observation as the RCS envs deliver them (RGB): two wrist cameras and the two eyes of the
+    head camera become two mono windows and one stereo window."""
+    assert operator.config.display_cameras
+    red, green, blue, white = (255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)  # RGB
+    observation = {
+        "frames": {
+            "left_wrist": {"rgb": {"data": _rgb(green)}},
+            "right_wrist": {"rgb": {"data": _rgb(white)}},
+            "head_left": {"rgb": {"data": _rgb(red, 160, 90)}},
+            "head_right": {"rgb": {"data": _rgb(blue, 160, 90)}},
+        }
+    }
+    server = get_server()
+    with FakeHeadset(server, video=True, timeout=20.0) as headset:
+        operator.set_camera(observation)
+        windows = headset.wait_until(
+            lambda h: (
+                h.video_windows
+                if h.video_windows and len(h.video_windows) == 3 and all(w.track_id for w in h.video_windows)
+                else None
+            )
+        )
+        by_name = {w.name: w for w in windows}
+        assert set(by_name) == {"left_wrist", "right_wrist", "head"}
+        assert not by_name["left_wrist"].stereo and not by_name["right_wrist"].stereo
+        head = by_name["head"]
+        assert (head.stereo, head.width, head.height) == (True, 160, 90)
+        assert len({w.track_id for w in windows}) == 3
+
+        deadline = time.monotonic() + 20.0
+        frame = None
+        while time.monotonic() < deadline:
+            operator.set_camera(observation)  # the env loop calls it every step
+            try:
+                frame = headset.wait_video_frame("head", timeout=0.2)
+            except TimeoutError:
+                continue
+            if frame.image.shape[1] == 320:
+                break
+        assert frame is not None
+        assert frame.image.shape == (90, 320, 3)  # left | right
+        left = frame.image[:, :140].reshape(-1, 3).mean(axis=0)
+        right = frame.image[:, 180:].reshape(-1, 3).mean(axis=0)
+        assert np.all(np.abs(left - (0, 0, 255)) < 30), left  # BGR red
+        assert np.all(np.abs(right - (255, 0, 0)) < 30), right  # BGR blue
+        wrist = headset.wait_video_frame("left_wrist").image
+        assert np.all(np.abs(wrist.reshape(-1, 3).mean(axis=0) - (0, 255, 0)) < 30)

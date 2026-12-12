@@ -36,14 +36,12 @@ def _import_webxr_device() -> tuple[Callable[..., Any], Any]:
     return get_server, WebXRMetaQuest3
 
 
-def _import_video_streamer_manager() -> Any | None:
-    """rcs_webxr's ``VideoStreamerManager``, or ``None`` while the extension has no video support."""
+def _import_video_streamer_manager() -> Any:
+    """rcs_webxr's ``VideoStreamerManager``; a clear ImportError if the extension is missing."""
     try:
-        from rcs_webxr.core.video_streamer import (  # type: ignore[import-not-found,unused-ignore]
-            VideoStreamerManager,
-        )
-    except ImportError:
-        return None
+        from rcs_webxr.core.video_streamer import VideoStreamerManager
+    except ImportError as e:
+        raise ImportError(_INSTALL_HINT) from e
     return VideoStreamerManager
 
 
@@ -79,7 +77,7 @@ class QuestOperator(BaseOperator):
         self._set_frame = {key: Pose() for key in self.controller_names}
         self._video_stream_manager: Any = None
         self._video_streamers: dict[str, Any] = {}
-        self._video_unavailable = False
+        self._video_errors_logged: set[str] = set()
         # The headset connects to the process-wide rcs_webxr server on config.mq3_addr. In simulation the scene is
         # published by a MujocoPublisher; on hardware nothing is published and the operator sees the real robot.
         self._reader = self._open_device()
@@ -167,14 +165,9 @@ class QuestOperator(BaseOperator):
             return
 
         if self._video_stream_manager is None:
-            if self._video_unavailable:
-                return
+            # camera windows in the headset, on the same rcs_webxr server as the device
             manager_class = _import_video_streamer_manager()
-            if manager_class is None:
-                logger.warning("camera windows are not available in this version of rcs_webxr; not showing cameras")
-                self._video_unavailable = True
-                return
-            self._video_stream_manager = manager_class(self.config.mq3_addr)
+            self._video_stream_manager = manager_class(self.config.mq3_addr, port=self.config.port, tls=self.config.tls)
 
         for camera_name, camera_data in frames.items():
             if not isinstance(camera_data, dict) or "rgb" not in camera_data:
@@ -183,15 +176,19 @@ class QuestOperator(BaseOperator):
             if not isinstance(rgb, dict) or "data" not in rgb:
                 continue
             frame = rgb["data"]
-            if camera_name not in self._video_streamers:
-                height, width = frame.shape[:2]
-                stream_topic = self._get_stream_topic_name(camera_name)
-                assert self._video_stream_manager is not None
-                self._video_streamers[camera_name] = self._video_stream_manager.create_streamer(
-                    stream_topic, width, height
-                )
-            assert self._video_streamers[camera_name] is not None
-            self._video_streamers[camera_name].update_cv_image(frame[:, :, ::-1])
+            try:
+                if camera_name not in self._video_streamers:
+                    height, width = frame.shape[:2]
+                    stream_topic = self._get_stream_topic_name(camera_name)
+                    self._video_streamers[camera_name] = self._video_stream_manager.create_streamer(
+                        stream_topic, width, height
+                    )
+                self._video_streamers[camera_name].update_cv_image(frame[:, :, ::-1])
+            except Exception:
+                # a camera window must never stop teleoperation
+                if camera_name not in self._video_errors_logged:
+                    self._video_errors_logged.add(camera_name)
+                    logger.exception("could not show camera %r in the headset", camera_name)
 
     @staticmethod
     def _get_stream_topic_name(camera_name: str) -> str:

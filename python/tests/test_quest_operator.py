@@ -1,3 +1,4 @@
+import builtins
 import subprocess
 import sys
 import threading
@@ -208,8 +209,9 @@ class _FakeStreamer:
 
 
 class _FakeVideoManager:
-    def __init__(self, ip_addr: str) -> None:
+    def __init__(self, ip_addr: str, **kwargs: Any) -> None:
         self.ip_addr = ip_addr
+        self.kwargs = kwargs
         self.streamers: dict[str, tuple[int, int, _FakeStreamer]] = {}
 
     def create_streamer(self, topic: str, width: int, height: int) -> _FakeStreamer:
@@ -230,20 +232,40 @@ def _observation() -> dict[str, Any]:
     }
 
 
-def test_set_camera_without_video_support_warns_once_and_skips(
+def test_set_camera_without_rcs_webxr_raises_a_clear_error(
+    unstarted_operator: QuestOperator, monkeypatch: pytest.MonkeyPatch
+):
+    real_import = builtins.__import__
+
+    def blocked(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name.startswith("rcs_webxr"):
+            msg = f"No module named {name!r} (blocked)"
+            raise ImportError(msg)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", blocked)
+    with pytest.raises(ImportError, match="needs the rcs_webxr extension"):
+        unstarted_operator.set_camera(_observation())
+    assert unstarted_operator._video_streamers == {}
+
+
+def test_a_failing_camera_window_does_not_stop_the_others(
     unstarted_operator: QuestOperator, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
-    calls: list[None] = []
+    class FailingManager(_FakeVideoManager):
+        def create_streamer(self, topic: str, width: int, height: int) -> _FakeStreamer:
+            if topic == "head_camera_left":
+                msg = "no window for you"
+                raise ValueError(msg)
+            return super().create_streamer(topic, width, height)
 
-    def unavailable() -> None:
-        calls.append(None)
-
-    monkeypatch.setattr(quest, "_import_video_streamer_manager", unavailable)
-    unstarted_operator.set_camera(_observation())
-    unstarted_operator.set_camera(_observation())
-    assert len(calls) == 1
-    assert caplog.text.count("camera windows are not available") == 1
-    assert unstarted_operator._video_streamers == {}
+    monkeypatch.setattr(quest, "_import_video_streamer_manager", lambda: FailingManager)
+    for _ in range(3):
+        unstarted_operator.set_camera(_observation())
+    manager = unstarted_operator._video_stream_manager
+    assert set(manager.streamers) == {"wrist_camera"}
+    assert len(manager.streamers["wrist_camera"][2].images) == 3
+    assert caplog.text.count("could not show camera 'head_left'") == 1
 
 
 def test_set_camera_streams_each_camera(unstarted_operator: QuestOperator, monkeypatch: pytest.MonkeyPatch):
@@ -254,6 +276,7 @@ def test_set_camera_streams_each_camera(unstarted_operator: QuestOperator, monke
     manager = unstarted_operator._video_stream_manager
     assert isinstance(manager, _FakeVideoManager)
     assert manager.ip_addr == "127.0.0.1"
+    assert manager.kwargs == {"port": unstarted_operator.config.port, "tls": unstarted_operator.config.tls}
     assert set(manager.streamers) == {"head_camera_left", "wrist_camera"}
     width, height, streamer = manager.streamers["wrist_camera"]
     assert (width, height) == (6, 4)
