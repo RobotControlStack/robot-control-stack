@@ -3,7 +3,8 @@
 // EmptyWorldFR3Duo), lockstepped as in tests/teleop_session.py so that every check is deterministic.
 //
 // Tagged @slow (run them alone with `--grep @slow`, skip them with `--grep-invert @slow`). The tests of this
-// file run one after the other in one worker, so at most one FR3 backend is alive at a time.
+// file run one after the other, and their backends hold the machine-wide lock "fr3", so at most one FR3
+// backend is alive at a time.
 //
 // Frames and tolerances as in tests/test_teleop_fr3_duo.py: the right controller moving 5 cm along the robot
 // frame's x moves the right TCP 5 cm along the shared base frame's x within 3 mm; "holds" means no TCP step
@@ -21,6 +22,8 @@ import { waitForPoses } from "../helpers/real-scene";
 import { waitForScene } from "../helpers/scene";
 
 test.describe.configure({ mode: "serial" });
+// at most one FR3 simulation on the machine, also with several workers or --repeat-each
+test.use({ backendOptions: { exclusive: "fr3" } });
 
 const POS_TOL = 0.003; // m
 const ANGLE_TOL = (1 * Math.PI) / 180;

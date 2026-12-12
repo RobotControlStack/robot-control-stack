@@ -4,9 +4,12 @@
 // log is attached to the test result. The page is the bundle served by the Python server itself, opened at
 // the server's own origin, so the WebSocket URL comes from `location` exactly as in the headset.
 
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
 import type { Page, TestInfo } from "@playwright/test";
 
-import { Backend, backendPython } from "./backend";
+import { Backend, MESH_CACHE, backendPython, sleep } from "./backend";
 import type { BackendOptions, ServerInput } from "./backend";
 import { test as base, expect } from "./fixtures";
 
@@ -17,6 +20,43 @@ export interface RealFixtures {
   backend: Backend;
 }
 
+/** Directory of the machine-wide backend locks (in the ignored generated fixtures directory). */
+const LOCKS = path.join(path.dirname(MESH_CACHE), "locks");
+const held = new Map<Backend, string>();
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Takes the lock `name` (a directory created atomically), waiting for its holder; frees locks of dead holders. */
+async function acquire(name: string, timeoutMs = 300_000): Promise<string> {
+  mkdirSync(LOCKS, { recursive: true });
+  const lock = path.join(LOCKS, name);
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      writeFileSync(path.join(lock, "pid"), String(process.pid));
+      return lock;
+    } catch {
+      let owner = 0;
+      try {
+        owner = Number(readFileSync(path.join(lock, "pid"), "utf-8"));
+      } catch {
+        // being created or removed right now
+      }
+      if (owner > 0 && !alive(owner)) rmSync(lock, { recursive: true, force: true });
+      if (Date.now() > end) throw new Error(`lock ${name} not free within ${String(timeoutMs)} ms`);
+      await sleep(200);
+    }
+  }
+}
+
 /** Starts a backend for a test, skipping (locally) or failing (CI) if there is no usable Python. */
 export async function startBackend(options: BackendOptions, testInfo: TestInfo, name = "backend"): Promise<Backend> {
   const { python, reason } = backendPython();
@@ -24,11 +64,24 @@ export async function startBackend(options: BackendOptions, testInfo: TestInfo, 
     if (process.env.CI !== undefined && process.env.CI !== "") throw new Error(`real-backend tests cannot run: ${reason}`);
     testInfo.skip(true, `real-backend tests skipped: ${reason}`);
   }
-  return Backend.start(options, testInfo.outputPath(`${name}.log`), testInfo.outputPath(`${name}-scratch`));
+  const lock = options.exclusive === undefined ? null : await acquire(options.exclusive);
+  try {
+    const backend = await Backend.start(options, testInfo.outputPath(`${name}.log`), testInfo.outputPath(`${name}-scratch`));
+    if (lock !== null) held.set(backend, lock);
+    return backend;
+  } catch (err) {
+    if (lock !== null) rmSync(lock, { recursive: true, force: true });
+    throw err;
+  }
 }
 
 export async function stopBackend(backend: Backend, testInfo: TestInfo, name = "backend"): Promise<void> {
   const code = await backend.stop();
+  const lock = held.get(backend);
+  if (lock !== undefined) {
+    held.delete(backend);
+    rmSync(lock, { recursive: true, force: true });
+  }
   if (testInfo.status !== testInfo.expectedStatus) {
     await testInfo.attach(`${name}.log`, { path: testInfo.outputPath(`${name}.log`), contentType: "text/plain" });
   }

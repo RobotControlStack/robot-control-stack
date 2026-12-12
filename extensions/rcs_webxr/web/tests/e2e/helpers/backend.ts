@@ -37,6 +37,11 @@ export interface BackendOptions {
   /** "127.0.0.1" (default) or "lan": this machine's first non-loopback IPv4 address */
   readonly host?: "127.0.0.1" | "lan";
   readonly staleInputTimeout?: number;
+  /**
+   * Name of a machine-wide lock held while this backend runs (e.g. "fr3": one FR3 simulation at a time, also
+   * with `--repeat-each` or several workers). Not passed to the backend.
+   */
+  readonly exclusive?: string;
 }
 
 /** An `input` as the server received it, with the backend's bookkeeping. */
