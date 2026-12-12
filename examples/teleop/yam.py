@@ -7,7 +7,7 @@ from rcs.envs.configs import EmptyWorldYam
 from rcs.envs.storage_wrapper import StorageWrapper
 from rcs.operator.interface import TeleopLoop
 from rcs.operator.quest import QuestConfig, QuestOperator
-from simpub.sim.mj_publisher import MujocoPublisher
+from rcs_webxr.sim.mj_publisher import MujocoPublisher
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +29,18 @@ ROBOT_INSTANCE = RobotPlatform.HARDWARE
 # that drives it.
 CAN_CHANNELS = {"left": "can0", "right": "can1"}
 
+# The PC's address that the rcs_webxr server binds to; the headset opens the page at https://<MQ3_ADDR>:<WEBXR_PORT>/.
+# Use the PC's address on the network the Quest is on (`ip addr`); 10.42.0.1 is the PC's address when it shares a
+# hotspot with NetworkManager. "0.0.0.0" serves on all interfaces and prints every address the page is reachable at.
+# With a USB cable and `adb reverse tcp:8443 tcp:8443`, use "127.0.0.1" (or "0.0.0.0") and WEBXR_TLS = False.
 MQ3_ADDR = "10.42.0.1"
+# Port of the page and its WebSocket.
+WEBXR_PORT = 8443
+# Serve HTTPS with a self-signed certificate, which the Quest browser needs for WebXR on a network address. Set it to
+# False only for http://localhost through `adb reverse`.
+WEBXR_TLS = True
+# In simulation: True runs without the MuJoCo viewer window on the PC (the headset still shows the scene).
+HEADLESS = False
 RECORD_FPS = 30
 
 # Serial numbers of the RealSense cameras, use `rs-enumerate-devices -s` to list them.
@@ -46,6 +57,8 @@ INSTRUCTION = "pick up cube"
 
 config = QuestConfig(
     mq3_addr=MQ3_ADDR,
+    port=WEBXR_PORT,
+    tls=WEBXR_TLS,
     simulation=ROBOT_INSTANCE == RobotPlatform.SIMULATION,
     switched_left_right=True,
     display_cameras=False,
@@ -95,10 +108,13 @@ def get_env():
         sim_cfg_data.relative_to = config.operator_class.control_mode[1]
         sim_cfg_data.max_relative_movement = (0.5, np.deg2rad(90))
         sim_cfg_data.wrapper_cfg.binary_gripper = False
+        sim_cfg_data.headless = HEADLESS
         env_rel = scene.create_env(sim_cfg_data)
 
         sim = env_rel.get_wrapper_attr("sim")
-        MujocoPublisher(sim.model, sim.data, MQ3_ADDR, visible_geoms_groups=list(range(1, 3)))
+        MujocoPublisher(
+            sim.model, sim.data, MQ3_ADDR, visible_geoms_groups=list(range(1, 3)), port=WEBXR_PORT, tls=WEBXR_TLS
+        )
         operator = QuestOperator(config, sim)
 
     env_rel = StorageWrapper(

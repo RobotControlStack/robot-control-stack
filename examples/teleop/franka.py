@@ -10,7 +10,7 @@ from rcs.envs.tasks import PickTaskConfig
 from rcs.operator.gello import GelloConfig, GelloOperator
 from rcs.operator.interface import TeleopLoop
 from rcs.operator.quest import QuestConfig, QuestOperator
-from simpub.sim.mj_publisher import MujocoPublisher
+from rcs_webxr.sim.mj_publisher import MujocoPublisher
 
 import rcs
 
@@ -48,7 +48,18 @@ ZED_CAMERA_DICT = {
     "head": "19928076",
 }
 # ZED_CAMERA_DICT = None
+# The PC's address that the rcs_webxr server binds to; the headset opens the page at https://<MQ3_ADDR>:<WEBXR_PORT>/.
+# Use the PC's address on the network the Quest is on (`ip addr`); 10.42.0.1 is the PC's address when it shares a
+# hotspot with NetworkManager. "0.0.0.0" serves on all interfaces and prints every address the page is reachable at.
+# With a USB cable and `adb reverse tcp:8443 tcp:8443`, use "127.0.0.1" (or "0.0.0.0") and WEBXR_TLS = False.
 MQ3_ADDR = "10.42.0.1"
+# Port of the page and its WebSocket.
+WEBXR_PORT = 8443
+# Serve HTTPS with a self-signed certificate, which the Quest browser needs for WebXR on a network address. Set it to
+# False only for http://localhost through `adb reverse`.
+WEBXR_TLS = True
+# In simulation: True runs without the MuJoCo viewer window on the PC (the headset still shows the scene).
+HEADLESS = False
 INCLUDE_DEPTH = False
 
 # DIGIT_DICT = {
@@ -74,6 +85,8 @@ robot2world = {
 config: QuestConfig | GelloConfig
 config = QuestConfig(
     mq3_addr=MQ3_ADDR,
+    port=WEBXR_PORT,
+    tls=WEBXR_TLS,
     simulation=ROBOT_INSTANCE == RobotPlatform.SIMULATION,
     switched_left_right=False,
     display_cameras=False,
@@ -179,10 +192,13 @@ def get_env():
         # cfg.root_frame_objects["green_cube"] = (rcs.OBJECT_PATHS["green_cube"], Pose(translation=[0.5, 0, 0.5], quaternion=[0, 0, 0, 1]))
         sim_cfg_data.task_cfg = PickTaskConfig(robot_name="right")
 
+        sim_cfg_data.headless = HEADLESS
         env_rel = scene.create_env(sim_cfg_data)
 
         sim = env_rel.get_wrapper_attr("sim")
-        MujocoPublisher(sim.model, sim.data, MQ3_ADDR, visible_geoms_groups=list(range(1, 3)))
+        MujocoPublisher(
+            sim.model, sim.data, MQ3_ADDR, visible_geoms_groups=list(range(1, 3)), port=WEBXR_PORT, tls=WEBXR_TLS
+        )
         operator = GelloOperator(config, sim) if isinstance(config, GelloConfig) else QuestOperator(config, sim)
 
     env_rel = StorageWrapper(
