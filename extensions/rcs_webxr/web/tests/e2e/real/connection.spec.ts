@@ -73,7 +73,7 @@ test.describe("the page served by the Python server", () => {
     expect(rtt).toBeLessThan(1);
   });
 
-  test("a second page asking for the viewer role is a viewer and its input is ignored", async ({ page, backend, context }) => {
+  test("a second page asking for the viewer role is a viewer and cannot enter AR", async ({ page, backend, context }) => {
     await openReal(page, backend);
     const viewer = await context.newPage();
     await openReal(viewer, backend, { role: "viewer" });

@@ -170,15 +170,83 @@ Import `test` and `expect` from `./helpers/fixtures`, request the fixtures you n
 `openApp`, and assert on what the mock server recorded. New message handling for the mock server goes into
 `onHello` or `conn.send` in the test, or into `MockServer` if several tests need it.
 
-### Against the real Python server
+## Against the real Python server (`tests/e2e/real`)
 
-The page connects to `/ws` on its own origin unless `?ws=` names another WebSocket URL (honoured from a
-localhost page or for the page's own host, see above). To run a test against the real server instead of the
-mock:
+The specs in `tests/e2e/real/` run the built app against the **real** Python server instead of the mock: the
+real `WebXRServer`, `MetaQuest3`, `MujocoPublisher`, `VideoStreamerManager` with the aiortc sender, and the
+whole teleop loop (`QuestOperator` + `TeleopLoop` + `EmptyWorldFR3Duo`). They run in the same Playwright run as
+the mock-based specs.
 
-1. Start the server (e.g. `python -m rcs_webxr ... --no-tls`, once it exists) and note its URL.
-2. Either open the app served by the Python server itself (set Playwright's `baseURL` to the server's
-   origin, then `page.goto("/")`), or keep the `vite preview` page and pass the server's WebSocket URL with
-   `page.goto(appUrl("ws://127.0.0.1:8443/ws"))`.
-3. Assert on the Python side (e.g. `MetaQuest3.get_controller_data()`) instead of `MockConnection`; the
-   `quest` fixture and the `Quest` driver work unchanged.
+```sh
+# everything (mock-based and real-backend specs); RCS_WEBXR_PYTHON is the Python with rcs-core and rcs_webxr
+RCS_WEBXR_PYTHON=$PWD/../../../.venv/bin/python npx playwright test --workers=2
+npx playwright test tests/e2e/real            # only the real-backend specs
+npx playwright test --grep-invert @slow       # without the FR3 tests (scene and full teleop loop)
+npx playwright test --grep @slow              # only those
+```
+
+| Spec | What it checks on the Python side |
+| --- | --- |
+| `connection.spec.ts` | the bundle as the server serves it (content types, relative asset paths, 404s), `/ws` on the page's origin, roles, takeover (4002), device name mismatch, reconnect after 1001 and 1006, ping/pong, `?ws=` from the vite preview page |
+| `input.spec.ts` | what `MetaQuest3.get_controller_data()` returns: poses in RCS axes, buttons, triggers, thumbsticks, callbacks and thresholds, input rate, and every hold rule (no XR, hidden, menu, tracking reset and both answers, untracked controller, dropped WebSocket, stale input, reconnect while holding) including "the first data after a hold has released triggers" |
+| `alignment.spec.ts` | `alignment` messages (manual, offset, restored) and controller poses in the new frame, persistence across re-entering AR and a reload, replay on a new connection |
+| `scene.spec.ts` | `MujocoPublisher` with a small MJCF: the three.js scene against MuJoCo's `geom_xpos`/`geom_xmat` before and after joints move, late joiner, reconnect without re-sent assets (counted on the server), replaced and cleared scene |
+| `feedback.spec.ts` | `MetaQuest3.report()`: status line, recording dot, haptic pulses on the emulated gamepads |
+| `camera.spec.ts` | video from the aiortc sender: mono pattern, stereo per eye in XR, the default stereo size, re-offer, reconnect, no signal when the camera stalls, H.264 negotiated (`getStats`), mDNS candidates, HTTPS + WSS + WebRTC with the self-signed certificate |
+| `fr3.spec.ts` (`@slow`) | the simplified FR3 duo scene against MuJoCo, and the full loop: 5 cm controller motion moves the right TCP 5 cm, A/B/Y record episodes with the right success flags, recording state in the headset, the menu holds mid-motion, and the trigger held through B does not make the TCP jump |
+
+The file names avoid `video*`, which the repository's root `.gitignore` ignores.
+
+### How the harness works
+
+- `extensions/rcs_webxr/tests/e2e_backend/backend.py` is the **backend under test**. Each test starts it as a
+  child process (`helpers/backend.ts`, fixture `backend` in `helpers/real.ts`). It starts the real server on an
+  ephemeral port of `127.0.0.1` (or of the LAN address with `host: "lan"`, HTTPS with `tls: true`) serving the
+  bundle `npm run build` wrote into `src/rcs_webxr/web_dist`, creates `MetaQuest3("RCSNode")` (option
+  `device`; `null` for none), and prints a ready line with its URL.
+- The test talks to it over a **JSON-lines control channel** on the child's stdin/stdout: one request per line
+  (`{"id", "cmd", "args"}`), one answer per request. The commands are the `cmd_*` methods of `Backend` in
+  `backend.py`: `controller` (calls `get_controller_data()`), `hold` (the hold reason without calling it),
+  `inputs`, `events` (session and alignment events, callbacks, connections), `frames` (frames sent per
+  connection, by type), `report`, `vibrate`, `drop_operator`, `scene`, `scene_move`, `scene_close`,
+  `video_add`/`video_pause`/`video_resume`/`video_remove`/`video_stats`, `teleop_start`/`teleop_run`/
+  `teleop_wait`/`teleop_state`/`teleop_positions`/`teleop_stop`. Its stderr (the server log) goes to
+  `<test output dir>/backend.log`, which is attached to a failed test.
+- The page is opened at the server's own origin (`openReal(page, backend)` opens `<url>?debug=1`), so the
+  WebSocket URL comes from `location` as in the headset. `backend.settledInput()` waits for the input of a frame
+  that started after everything set on the emulated Quest so far; `freezeFrames(page)` stops the page's XR frame
+  loop (IWER schedules frames with `requestAnimationFrame`) to produce stale input.
+- The teleop loop is lockstepped as in `tests/teleop_session.py`: the test changes the controller, waits until
+  `QuestOperator` has processed an input sent after the change (`teleop_wait` with its `seq`), then grants env
+  steps (`teleop_run`). Every check is deterministic.
+- Shutdown: the fixture closes the child's stdin and waits; the backend stops its server, publisher, teleop loop
+  and streams and exits with 0 (the test fails otherwise). It also exits on SIGTERM and when its parent process
+  dies (`PR_SET_PDEATHSIG`), and the worker kills any backend left when it exits, so no Python process outlives a
+  run.
+- Resources: the FR3 tests are in one file and run one after another, so at most one FR3 backend runs at a
+  time. Certificates, the dataset of the teleop loop and other files go to `<test output dir>/backend-scratch`;
+  the mesh cache is `tests/fixtures/generated/mesh_cache`. Nothing is written to the home directory.
+
+### Environment variables
+
+| Variable | Meaning |
+| --- | --- |
+| `RCS_WEBXR_PYTHON` | the Python to run the backend and the fixture generator with; else `.venv/bin/python` of the repository, else `python3`. The global setup checks that it imports `mujoco`, `aiortc`, `rcs.envs.configs`, `rcs.operator.quest` and `rcs_webxr` and passes it to the workers as `RCS_WEBXR_BACKEND_PYTHON` |
+| `RCS_WEBXR_E2E_PORT` | port of the `vite preview` server (default 4173) |
+| `MUJOCO_GL` | passed to the backend; `egl` by default (`osmesa` works too) |
+| `CI` | when set, a missing Python fails the real-backend tests instead of skipping them |
+
+### Troubleshooting
+
+- *"real-backend tests skipped: no Python with ..."*: set `RCS_WEBXR_PYTHON` to a Python in which
+  `pip install -e . && pip install -e extensions/rcs_webxr` was run; the message lists what was tried and why
+  it failed.
+- *"backend not ready"* or a non-zero backend exit code: read `backend.log` in the test's output directory
+  (`test-results/<test>/`, attached to the HTML report).
+- Camera tests are skipped with *"WebRTC needs a non-loopback IPv4 interface"*: aioice gathers no loopback
+  candidates, so WebRTC between the browser and aiortc needs an interface with an address other than
+  127.0.0.1 (any LAN or container network address; no traffic leaves the machine).
+- *"no built bundle"*: the Playwright `webServer` builds it (`npm run build`) before the tests; run that by hand
+  when a spec is run with a reused build.
+- Leftover processes after an aborted run: `pgrep -fa e2e_backend/backend.py` lists backends (there should be
+  none; they end when their parent ends).

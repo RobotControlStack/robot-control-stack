@@ -463,6 +463,28 @@ Details of the browser side (`web/src/xr/offset.ts`, `aligned-frame.ts`, `app/co
   `rtc_candidate`; an empty `candidate` (with `sdp_mid` and `sdp_mline_index` null) marks the end of
   candidates. When windows are added or removed, the server sends a new offer and then the new
   `video_windows`. The messages are typed "both ways" so that a later version can let the browser offer.
+- **One peer connection per WebSocket connection.** The server creates a peer connection for a browser
+  connection with its first offer (when there are windows) and closes it when the connection ends; a re-offer
+  on the same connection renegotiates the same peer connection, so the windows that stay keep playing. The
+  browser creates its peer connection when the first `rtc_offer` of a connection arrives and closes it when
+  the WebSocket closes; a reconnect is a new WebSocket connection and negotiates from scratch.
+- **End of candidates** is an `rtc_candidate` with `candidate: ""` and both `sdp_mid` and `sdp_mline_index`
+  `null`, in both directions. The server sends one right after each `rtc_offer` (aiortc puts all its host
+  candidates into the offer's SDP); the browser sends one when its ICE gathering completes (once per peer
+  connection, after its trickled candidates). The browser passes the server's marker to
+  `addIceCandidate({candidate: "", sdpMid: null, sdpMLineIndex: null})`; the server to
+  `addIceCandidate(None)`.
+- **Order after a (re)connect.** A browser that connects while windows exist first gets the window list
+  without track ids (`track_id: null`, in the session state after `status`), then the offer, the end of
+  candidates and the list with the track ids. The browser drops its window list and tracks when the WebSocket
+  closes; the windows come back with the next connection's `video_windows`.
+- **Stalled cameras.** The server repeats a window's newest image at the window's frame rate for at most 1.5 s
+  without a new one, then sends nothing until the next image. The browser shows "no signal" for a window that
+  has had no frame for one second, so a camera that stops delivering is never shown as a live picture.
+- **H.264 level.** Browsers answer the offer with `profile-level-id` `42e01f` (Constrained Baseline, level
+  3.1) whatever level the offer lists; that is the highest level they declare they decode. The server's default
+  sizes stay within it (960 pixels wide for a mono window, 896 per eye for a stereo window at 30 frames per
+  second) and logs a warning for a window that needs more.
 
 ## 10. Using the codecs
 

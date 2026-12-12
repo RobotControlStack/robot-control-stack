@@ -1,7 +1,7 @@
 // A small WebSocket server that plays the rcs_webxr server for end-to-end tests: it does the handshake with
 // the same codec as the app, answers pings and records every message the browser sends.
 //
-// Tests that need the real Python server instead pass its URL to the page with `?ws=` (see tests/README.md).
+// The tests against the real Python server use helpers/real.ts instead (see tests/README.md).
 
 import type { AddressInfo } from "node:net";
 
