@@ -87,6 +87,9 @@ export class View {
     container.append(this.renderer.domElement);
 
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100);
+    // layer 1 is the left eye's (stereo camera windows): the desktop viewer shows the left image. In XR,
+    // three.js derives the eye cameras from this camera's layers and removes layer 1 from the right eye.
+    this.camera.layers.enable(1);
     this.camera.position.set(0.6, 0.5, 0.6);
     this.camera.lookAt(0, 0, 0);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);

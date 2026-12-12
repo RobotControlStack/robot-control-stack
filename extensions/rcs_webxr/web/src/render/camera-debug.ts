@@ -26,7 +26,7 @@ const point = new THREE.Vector3();
 function pictureWorld(obj: CameraWindowObject, u: number, v: number): THREE.Vector3 {
   obj.group.updateWorldMatrix(true, true);
   // the picture mesh is 1 x aspect in the window's node (scaled to the picture width)
-  const aspect = obj.picture.scale.y;
+  const aspect = obj.aspect;
   return obj.group.localToWorld(point.set(u - 0.5, (0.5 - v) * aspect, 0));
 }
 

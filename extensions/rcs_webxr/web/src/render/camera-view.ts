@@ -10,6 +10,10 @@
 //   video has a new frame: three.js does that from `requestVideoFrameCallback`; `poll` adds the decoded-frame
 //   counter as a fallback for browsers in which video frame callbacks do not fire (e.g. during an immersive
 //   session).
+// - A stereo window is two coincident quads sharing one material and texture: the left one on layer 1 (drawn
+//   only by the left-eye camera of an XR session, and by the desktop camera, which enables layer 1), the
+//   right one on layer 2 (right eye), each with the texture coordinates of its half (src/camera/stereo.ts).
+// - Nothing is allocated per frame: `poll` only compares counters; texture coordinates change only on `sync`.
 // - Textures, geometries, materials and video elements are disposed when a window disappears or its track
 //   changes.
 
@@ -17,6 +21,8 @@ import * as THREE from "three";
 
 import { FrameWatch } from "../camera/frame-watch";
 import { BORDER, TITLE_HEIGHT, windowLocalTransform } from "../camera/geometry";
+import { EYE_LAYER, pictureUv, writePlaneUvs } from "../camera/stereo";
+import type { PictureEye } from "../camera/stereo";
 import type { CameraWindow, CameraWindows } from "../camera/windows";
 
 /** Title bar canvas, px: wide enough for legible names. */
@@ -32,15 +38,12 @@ const COLORS = {
 const Z_FRAME = -0.004;
 const Z_TITLE = 0.002;
 
-function videoSize(video: HTMLVideoElement): { width: number; height: number } {
-  return { width: video.videoWidth, height: video.videoHeight };
-}
-
 /** A <video> element playing one track, with its frame counters. */
 class TrackPlayer {
   readonly video: HTMLVideoElement;
   readonly texture: THREE.VideoTexture;
   readonly track: MediaStreamTrack;
+  readonly hasFrameCallbacks: boolean;
   callbacks = 0;
   #rvfc = 0;
   playing = false;
@@ -60,7 +63,8 @@ class TrackPlayer {
     this.texture.generateMipmaps = false;
     this.texture.minFilter = THREE.LinearFilter;
     this.texture.magFilter = THREE.LinearFilter;
-    if (typeof video.requestVideoFrameCallback === "function") {
+    this.hasFrameCallbacks = typeof video.requestVideoFrameCallback === "function";
+    if (this.hasFrameCallbacks) {
       const count = (): void => {
         this.callbacks += 1;
         this.#rvfc = video.requestVideoFrameCallback(count);
@@ -124,7 +128,10 @@ function drawTitle(ctx: CanvasRenderingContext2D, name: string, note: string | n
 export class CameraWindowObject {
   readonly name: string;
   readonly group = new THREE.Group();
-  readonly picture: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  /** the picture quads: one for a mono window, left and right eye for a stereo window */
+  readonly pictures: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>[];
+  readonly #eyes: PictureEye[];
+  readonly #pictureMaterial: THREE.MeshBasicMaterial;
   readonly frame: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   readonly title: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   readonly watch = new FrameWatch();
@@ -139,11 +146,15 @@ export class CameraWindowObject {
     this.name = win.name;
     this.#stereo = win.stereo;
     this.group.name = `camera-window-${win.name}`;
-    this.picture = new THREE.Mesh(
-      new THREE.PlaneGeometry(1, 1),
-      new THREE.MeshBasicMaterial({ color: COLORS.noPicture, toneMapped: false }),
-    );
-    this.picture.name = "camera-picture";
+    this.#pictureMaterial = new THREE.MeshBasicMaterial({ color: COLORS.noPicture, toneMapped: false });
+    this.#eyes = win.stereo ? ["left", "right"] : ["mono"];
+    this.pictures = this.#eyes.map((eye) => {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.#pictureMaterial);
+      mesh.name = eye === "mono" ? "camera-picture" : `camera-picture-${eye}`;
+      if (eye !== "mono") mesh.layers.set(EYE_LAYER[eye]);
+      this.#setUv(mesh, eye);
+      return mesh;
+    });
     this.frame = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: COLORS.frame, toneMapped: false }));
     this.frame.name = "camera-frame";
     this.frame.position.z = Z_FRAME;
@@ -157,7 +168,12 @@ export class CameraWindowObject {
       new THREE.MeshBasicMaterial({ map: this.#titleTexture, toneMapped: false, transparent: true }),
     );
     this.title.name = "camera-title";
-    this.group.add(this.frame, this.picture, this.title);
+    this.group.add(this.frame, ...this.pictures, this.title);
+  }
+
+  /** Height / width of the picture. */
+  get aspect(): number {
+    return this.#aspect;
   }
 
   get stereo(): boolean {
@@ -177,7 +193,7 @@ export class CameraWindowObject {
     // a stereo window shows one eye's picture: the side-by-side track is twice as wide as the picture
     if (win.aspect !== this.#aspect) {
       this.#aspect = win.aspect;
-      this.picture.scale.set(1, win.aspect, 1);
+      for (const mesh of this.pictures) mesh.scale.set(1, win.aspect, 1);
       this.frame.scale.set(1 + 2 * BORDER, win.aspect + 2 * BORDER + TITLE_HEIGHT, 1);
       this.frame.position.y = TITLE_HEIGHT / 2;
       this.title.position.set(0, win.aspect / 2 + BORDER + TITLE_HEIGHT / 2, Z_TITLE);
@@ -190,18 +206,19 @@ export class CameraWindowObject {
   poll(now: number): boolean {
     const player = this.#player;
     if (player === null) return false;
-    const size = videoSize(player.video);
+    const video = player.video;
     // the decoded counter only where frame callbacks are missing or have stalled
-    const stalled = this.watch.lastFrameAt === null || now - this.watch.lastFrameAt > 0.25;
-    const fresh = this.watch.update(now, {
-      callbacks: typeof player.video.requestVideoFrameCallback === "function" ? player.callbacks : null,
-      decoded: stalled ? player.decoded() : null,
-      width: size.width,
-      height: size.height,
-    });
+    const stalled = !player.hasFrameCallbacks || this.watch.callbacksStalled(now);
+    const fresh = this.watch.update(
+      now,
+      player.hasFrameCallbacks ? player.callbacks : null,
+      stalled ? player.decoded() : null,
+      video.videoWidth,
+      video.videoHeight,
+    );
     if (!fresh) return false;
     player.texture.needsUpdate = true;
-    const material = this.picture.material;
+    const material = this.#pictureMaterial;
     if (material.map !== player.texture) {
       material.map = player.texture;
       material.color.setHex(0xffffff);
@@ -219,10 +236,15 @@ export class CameraWindowObject {
     this.#player?.dispose();
     this.#player = track === null ? null : new TrackPlayer(track, container);
     this.watch.reset();
-    const material = this.picture.material;
+    const material = this.#pictureMaterial;
     material.map = null;
     material.color.setHex(COLORS.noPicture);
     material.needsUpdate = true;
+  }
+
+  #setUv(mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>, eye: PictureEye): void {
+    const uv = mesh.geometry.getAttribute("uv") as THREE.BufferAttribute;
+    if (writePlaneUvs(uv.array, pictureUv(eye))) uv.needsUpdate = true;
   }
 
   #setTitle(name: string, note: string | null): void {
@@ -238,7 +260,7 @@ export class CameraWindowObject {
     this.#player?.dispose();
     this.#player = null;
     this.group.removeFromParent();
-    for (const mesh of [this.picture, this.frame, this.title]) {
+    for (const mesh of [...this.pictures, this.frame, this.title]) {
       mesh.geometry.dispose();
       mesh.material.dispose();
     }

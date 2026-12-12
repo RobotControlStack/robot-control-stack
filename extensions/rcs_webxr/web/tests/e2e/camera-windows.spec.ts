@@ -6,7 +6,7 @@ import type { Page } from "@playwright/test";
 
 import { CameraSender, COLORS, facing, near } from "./helpers/camera-sender";
 import type { Rgb, SenderWindow } from "./helpers/camera-sender";
-import { expect, openApp, test } from "./helpers/fixtures";
+import { enterXr, expect, openApp, test } from "./helpers/fixtures";
 import { waitUntil } from "./helpers/mock-server";
 
 interface WindowInfo {
@@ -37,8 +37,15 @@ interface Probe {
   rgba: [number, number, number, number] | null;
 }
 
+interface EyeProbe {
+  viewport: [number, number, number, number];
+  layers: number;
+  pixels: Probe[];
+}
+
 type CameraHook = {
   info(): CameraInfo;
+  probeXr(name: string, points: readonly (readonly [number, number])[]): Promise<EyeProbe[] | null>;
   lookAt(name: string, distance?: number): void;
   probeDesktop(name: string, points: readonly (readonly [number, number])[]): Probe[];
 };
@@ -87,6 +94,28 @@ async function expectColors(page: Page, name: string, points: readonly (readonly
   return probes;
 }
 
+/** The colours drawn at `points` of a window in the next XR frame, per eye camera. */
+async function probeXr(page: Page, name: string, points: readonly (readonly [number, number])[]): Promise<EyeProbe[]> {
+  const eyes = await page.evaluate(
+    ([n, pts]) => (window as unknown as { rcsWebxr: { camera: CameraHook } }).rcsWebxr.camera.probeXr(n, pts),
+    [name, points] as const,
+  );
+  if (eyes === null) throw new Error(`no window ${name}`);
+  return eyes;
+}
+
+async function setStereo(page: Page, on: boolean): Promise<void> {
+  await page.evaluate((s) => {
+    (window as unknown as { __iwer: { stereoEnabled: boolean } }).__iwer.stereoEnabled = s;
+  }, on);
+}
+
+const CENTRE_POINTS = [
+  [0.5, 0.5],
+  [0.25, 0.3],
+  [0.75, 0.7],
+] as const;
+
 const QUADRANT_POINTS = [
   [0.25, 0.25],
   [0.75, 0.25],
@@ -102,6 +131,16 @@ const WRIST: SenderWindow = {
   stereo: false,
   pattern: { kind: "quadrants" },
   placement: facing([-0.2, 0, 0.3], 0.4),
+};
+
+const HEAD: SenderWindow = {
+  name: "head",
+  width: 320,
+  height: 240,
+  stereo: true,
+  pattern: { kind: "stereo" },
+  // straight ahead of the emulated headset (WebXR (0, 1.6, -1) for the default robot frame)
+  placement: facing([1.0, 0, 1.6], 0.5),
 };
 
 test.describe("camera windows", () => {
@@ -152,5 +191,69 @@ test.describe("camera windows", () => {
     expect(after.videoElements).toBe(0);
     // the video texture and the title texture are released
     expect(after.textures).toBeLessThanOrEqual(textures - 2);
+  });
+
+  test("a stereo window shows the left image in the desktop viewer", async ({ page, server }) => {
+    const conn = await openApp(page, server, { debug: "1" });
+    sender = await CameraSender.open(page.context());
+    await sender.connect(conn, [HEAD]);
+    const info = await waitForFrames(page, "head");
+    // the track is twice as wide as one eye's picture
+    expect(info).toMatchObject({ stereo: true, videoSize: [640, 240] });
+    // the left quad is on layer 1, the right one on layer 2
+    expect(info.pictureLayers).toEqual([1 << 1, 1 << 2]);
+    await expectColors(page, "head", CENTRE_POINTS, [COLORS.red, COLORS.red, COLORS.red]);
+  });
+
+  test("in XR each eye sees only its own image of a stereo window", async ({ page, server, quest }) => {
+    const conn = await openApp(page, server, { debug: "1" });
+    await setStereo(page, true);
+    sender = await CameraSender.open(page.context());
+    await sender.connect(conn, [HEAD]);
+    await waitForFrames(page, "head");
+    await enterXr(page, conn);
+    expect(await quest.isPresenting()).toBe(true);
+    let eyes: EyeProbe[] = [];
+    await expect
+      .poll(
+        async () => {
+          eyes = await probeXr(page, "head", CENTRE_POINTS);
+          return eyes.map((e) => e.pixels.map((p) => near(p.rgba, e === eyes[0] ? COLORS.red : COLORS.blue)));
+        },
+        { timeout: 10_000 },
+      )
+      .toEqual([
+        [true, true, true],
+        [true, true, true],
+      ]);
+    // the eye cameras of three.js's XR camera: left draws layers 0 and 1, right 0 and 2, side by side
+    const [left, right] = eyes;
+    expect(left?.layers).toBe(0b011);
+    expect(right?.layers).toBe(0b101);
+    expect(left?.viewport[0]).toBe(0);
+    expect(right?.viewport[0]).toBeGreaterThan(0);
+  });
+
+  test("a mono XR view shows the left image of a stereo window", async ({ page, server, quest }) => {
+    const conn = await openApp(page, server, { debug: "1" });
+    await setStereo(page, false);
+    sender = await CameraSender.open(page.context());
+    await sender.connect(conn, [HEAD]);
+    await waitForFrames(page, "head");
+    await enterXr(page, conn);
+    expect(await quest.isPresenting()).toBe(true);
+    await expect
+      .poll(
+        async () => {
+          const eyes = await probeXr(page, "head", CENTRE_POINTS);
+          // IWER's mono view: the left eye fills the canvas, the right one has no viewport
+          return eyes.map((e) => e.pixels.map((p) => (p.rgba === null ? null : near(p.rgba, COLORS.red))));
+        },
+        { timeout: 10_000 },
+      )
+      .toEqual([
+        [true, true, true],
+        [null, null, null],
+      ]);
   });
 });
