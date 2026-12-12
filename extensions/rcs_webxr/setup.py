@@ -8,8 +8,9 @@ Set RCS_WEBXR_SKIP_WEB_BUILD=1 to reuse an existing bundle, e.g. in CI steps tha
 import os
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from setuptools import Command, setup
 from setuptools.command.build import build
@@ -87,8 +88,10 @@ class BuildWeb(Command):
 
 
 class BuildWithWeb(build):
-    sub_commands: ClassVar[list[tuple[str, object]]] = [("build_web", None), *build.sub_commands]
+    sub_commands: ClassVar[list[tuple[str, Callable[[Any], bool] | None]]] = [("build_web", None), *build.sub_commands]
 
 
 if __name__ == "__main__":
-    setup(cmdclass={"build": BuildWithWeb, "build_web": BuildWeb})
+    # types-setuptools declares `cmdclass` as a dict-like protocol whose `get` mypy 1.10 does not match against
+    # any `dict`, whatever its value type; both values are distutils commands, which is what setup() expects.
+    setup(cmdclass={"build": BuildWithWeb, "build_web": BuildWeb})  # type: ignore[arg-type]
