@@ -6,13 +6,14 @@ import "./style.css";
 import type { ResetAnswer } from "./app/app-state";
 import { AppController } from "./app/controller";
 import { parseParams } from "./app/params";
+import { Feedback } from "./app/feedback";
 import { UiController } from "./app/ui-controller";
 import { headsetNow, headsetSeconds } from "./net/clock";
 import { Connection } from "./net/connection";
 import { createSceneDebug } from "./render/debug";
 import { createUiDebug } from "./render/ui-debug";
 import { View } from "./render/view";
-import { XrUiView } from "./render/xr-ui-view";
+import { FeedbackView, XrUiView } from "./render/xr-ui-view";
 import { AssetCache } from "./scene/asset-cache";
 import { SceneController, sceneStatusText, statsText } from "./scene/controller";
 import { decodeTexture } from "./scene/texture-decode";
@@ -124,6 +125,14 @@ async function main(): Promise<void> {
   });
   const uiView = new XrUiView(uiController.ui, (id) => uiController.metersPerPixel(id));
   view.scene.add(uiView.group);
+  // status line and recording dot: in the headset and on the page
+  const feedback = new Feedback(app, robotFrame);
+  const feedbackView = new FeedbackView();
+  view.scene.add(feedbackView.group);
+  shell.renderStatusLine(feedback.line);
+  feedback.events.on("change", (line) => {
+    shell.renderStatusLine(line);
+  });
   const menuDom = new PanelDom(shell.menu, "menu", (id, repeat) => {
     uiController.menu.activate(id, repeat);
   });
@@ -191,6 +200,7 @@ async function main(): Promise<void> {
     },
     onExited: () => {
       uiView.hide();
+      feedbackView.hide();
       scene.setXrMode(false);
       view.setXr(false);
       app.state.xrExited();
@@ -208,6 +218,8 @@ async function main(): Promise<void> {
       app.onXrFrame(sample);
       uiController.onXrFrame(sample, headsetSeconds(performance.timeOrigin, time));
       uiView.sync();
+      feedback.onXrFrame(sample);
+      feedbackView.sync(feedback);
       view.setMarkerState(uiController.marker);
       view.setRobotFrame(robotFrame.pose);
       view.render();
@@ -220,7 +232,7 @@ async function main(): Promise<void> {
       app,
       acknowledgeReset: (answer: ResetAnswer) => uiController.acknowledgeReset(answer),
       // scene internals for the end-to-end tests, only with ?debug=1
-      ...(params.debug ? { scene: createSceneDebug(view, scene), ui: createUiDebug(uiController, uiView) } : {}),
+      ...(params.debug ? { scene: createSceneDebug(view, scene), ui: createUiDebug(uiController, uiView, feedback) } : {}),
     },
   });
   window.addEventListener("pagehide", () => {

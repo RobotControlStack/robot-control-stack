@@ -2,13 +2,14 @@
 // `window.rcsWebxr.ui`: where panels and their items are in the reference space (so a test can aim an
 // emulated controller ray at a button), what the rays hit, and the robot frame.
 
+import type { Feedback } from "../app/feedback";
 import type { UiController } from "../app/ui-controller";
 import { findBox } from "../panel/layout";
 import type { HandName } from "../xr/gamepad";
 import { panelPoint, pixelToLocal } from "../xr/placement";
 import type { XrUiView } from "./xr-ui-view";
 
-export function createUiDebug(controller: UiController, view: XrUiView) {
+export function createUiDebug(controller: UiController, view: XrUiView, feedback: Feedback) {
   const ui = controller.ui;
   return {
     /** A panel: whether it is shown, its pose (WebXR axes, reference space) and size, m. */
@@ -46,6 +47,16 @@ export function createUiDebug(controller: UiController, view: XrUiView) {
     },
     menu() {
       return { alignByHand: controller.menu.alignByHand, keepLevel: controller.menu.keepLevel };
+    },
+    /** The status line above the left controller: whether shown, where, and its text. */
+    statusLine() {
+      const p = feedback.statusPlacement;
+      return { visible: p !== null, position: p?.position ?? null, line: feedback.line };
+    },
+    /** The recording dot: whether shown and where (reference space, WebXR axes). */
+    recordingDot() {
+      const p = feedback.dotPlacement;
+      return { visible: p !== null, position: p?.position ?? null };
     },
     /** The robot frame (reference space, RCS axes), its status and the marker state. */
     frame() {

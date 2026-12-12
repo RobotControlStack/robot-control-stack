@@ -1,8 +1,11 @@
-// three.js objects of the in-headset UI: one textured plane per panel, a ray and a cursor per controller.
-// Thin: it copies what src/xr/xr-ui.ts computed into the scene graph once per XR frame.
+// three.js objects of the in-headset UI: one textured plane per panel, a ray and a cursor per controller,
+// the status line and the recording dot. Thin: it copies what src/xr/xr-ui.ts and src/app/feedback.ts
+// computed into the scene graph once per XR frame.
 
 import * as THREE from "three";
 
+import { RECORDING_DOT, STATUS_LINE_PANEL } from "../app/feedback";
+import type { Feedback } from "../app/feedback";
 import type { HandName } from "../xr/gamepad";
 import type { XrUi } from "../xr/xr-ui";
 import { PanelMesh } from "./panel-canvas";
@@ -88,3 +91,44 @@ export class XrUiView {
     return this.#panels.get(id)?.draws ?? 0;
   }
 }
+
+/** The status line above the left controller and the head-locked recording dot. */
+export class FeedbackView {
+  readonly group = new THREE.Group();
+  readonly statusMesh: PanelMesh;
+  readonly dot: THREE.Mesh;
+
+  constructor() {
+    this.group.name = "feedback";
+    this.statusMesh = new PanelMesh("status-line", STATUS_LINE_PANEL.metersPerPixel);
+    this.dot = new THREE.Mesh(
+      new THREE.SphereGeometry(RECORDING_DOT.radius, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xff2020, depthTest: false }),
+    );
+    this.dot.name = "recording-dot";
+    this.dot.renderOrder = 13;
+    this.dot.visible = false;
+    this.group.add(this.statusMesh.mesh, this.dot);
+  }
+
+  /** Copies the feedback state into the scene graph; once per XR frame. */
+  sync(feedback: Feedback): void {
+    const status = feedback.statusPlacement;
+    this.statusMesh.mesh.visible = status !== null;
+    if (status !== null) {
+      this.statusMesh.update(feedback.layout, NO_POINTER);
+      this.statusMesh.mesh.position.set(...status.position);
+      this.statusMesh.mesh.quaternion.set(...status.quaternion);
+    }
+    const dot = feedback.dotPlacement;
+    this.dot.visible = dot !== null;
+    if (dot !== null) this.dot.position.set(...dot.position);
+  }
+
+  hide(): void {
+    this.statusMesh.mesh.visible = false;
+    this.dot.visible = false;
+  }
+}
+
+const NO_POINTER = { hover: new Set<string>(), pressed: new Set<string>() };

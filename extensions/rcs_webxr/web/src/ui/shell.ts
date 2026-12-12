@@ -4,6 +4,7 @@
 import type { ResetAnswer } from "../app/app-state";
 import { canEnterXr, canReconnect, connectionText, inputRateText, roleText, rttText, xrText } from "../app/model";
 import type { ShellModel } from "../app/model";
+import type { StatusLine } from "../app/status";
 import { APP_TITLE } from "../title";
 
 export interface ShellActions {
@@ -38,6 +39,8 @@ export class ShellView {
   readonly #message: HTMLElement;
   readonly #warning: HTMLElement;
   readonly #sceneError: HTMLElement;
+  readonly #statusLine: Record<"main" | "detail" | "timing" | "warning", HTMLElement>;
+  readonly #recordingDot: HTMLElement;
   /** the debug section; later commits add rows to it */
   readonly debug: HTMLElement;
   /** container of the HTML copy of the in-headset menu */
@@ -69,6 +72,23 @@ export class ShellView {
       this.#fields.set(key, value);
     }
     panel.append(table);
+
+    // the status line of the left controller and the recording dot, as in the headset
+    const line = el(doc, "div", { className: "status-line", testId: "status-line" });
+    this.#recordingDot = el(doc, "span", { className: "recording-dot", testId: "recording-dot" });
+    this.#recordingDot.title = "recording";
+    this.#recordingDot.hidden = true;
+    this.#statusLine = {
+      main: el(doc, "span", { testId: "status-line-main" }),
+      detail: el(doc, "span", { testId: "status-line-detail", className: "note" }),
+      timing: el(doc, "span", { testId: "status-line-timing", className: "note" }),
+      warning: el(doc, "span", { testId: "status-line-warning", className: "warning" }),
+    };
+    this.#statusLine.warning.hidden = true;
+    const head = el(doc, "div");
+    head.append(this.#recordingDot, this.#statusLine.main);
+    line.append(head, this.#statusLine.detail, this.#statusLine.timing, this.#statusLine.warning);
+    panel.append(line);
 
     const buttons = el(doc, "div", { className: "buttons" });
     this.#enterXr = el(doc, "button", { text: "Enter AR", testId: "enter-xr" });
@@ -131,6 +151,17 @@ export class ShellView {
   showWarning(text: string): void {
     this.#warning.textContent = text;
     this.#warning.hidden = text === "";
+  }
+
+  /** Shows the status line and the recording dot. */
+  renderStatusLine(line: StatusLine): void {
+    for (const key of ["main", "detail", "timing"] as const) {
+      if (this.#statusLine[key].textContent !== line[key]) this.#statusLine[key].textContent = line[key];
+    }
+    this.#statusLine.warning.textContent = line.warning ?? "";
+    this.#statusLine.warning.hidden = line.warning === null;
+    this.#recordingDot.hidden = !line.recording;
+    this.root.dataset.recording = String(line.recording);
   }
 
   /** Shows the scene line and the last scene error (empty: none). */

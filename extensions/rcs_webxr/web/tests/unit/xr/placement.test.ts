@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  attachAbove,
   distance,
+  headLocked,
   horizontalForward,
   localToPixel,
   panelPoint,
@@ -109,5 +111,25 @@ describe("rays", () => {
     expect(raySphereHit(ray, [0, 0, 1], 0.1)).toBeNull();
     expect(raySphereHit(ray, [0.2, 0, -1], 0.1)).toBeNull();
     expect(distance([0, 0, 0], [3, 4, 0])).toBe(5);
+  });
+});
+
+describe("attached and head-locked placements", () => {
+  it("puts a panel above the grip, facing the viewer", () => {
+    const p = attachAbove(xrPose({ position: [1, 1, 0], orientation: [0.3, 0.2, 0.1, 0.927] }), xrPose({ position: [0, 1.6, 0] }), 0.1);
+    if (p === null) throw new Error("no placement");
+    close(p.position, [1, 1.1, 0]);
+    // front normal points at the viewer (towards -x)
+    close(quatRotate(p.quaternion, [0, 0, 1]), [-1, 0, 0]);
+    const same = attachAbove(xrPose({ position: [0, 1, 0] }), xrPose({ position: [0, 2, 0] }), 0.1);
+    close(same?.quaternion ?? [], [0, 0, 0, 1]);
+    expect(attachAbove(xrPose({ position: [Number.NaN, 0, 0] }), xrPose({ position: [0, 0, 0] }), 0.1)).toBeNull();
+  });
+
+  it("keeps a point fixed in the viewer's view", () => {
+    const p = headLocked(xrPose({ position: [0, 1.6, 0], orientation: [0, S, 0, S] }), [0.3, 0.2, -0.8]);
+    // turned 90 degrees left: ahead is -x, right is -z
+    close(p?.position ?? [], [-0.8, 1.8, -0.3]);
+    expect(headLocked(xrPose({ position: [0, 0, 0], orientation: [0, 0, 0, 0] }), [0, 0, -1])).toBeNull();
   });
 });

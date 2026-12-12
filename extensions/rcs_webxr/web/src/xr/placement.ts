@@ -142,3 +142,27 @@ export function distance(a: Vec3, b: Vec3): number {
   const d = sub(a, b);
   return Math.hypot(d[0], d[1], d[2]);
 }
+
+/**
+ * A small panel attached above a controller: `height` m above its grip position, upright and turned to
+ * face the viewer. Null if a pose is unusable.
+ */
+export function attachAbove(grip: PoseLike, viewer: PoseLike, height: number): Placement | null {
+  const g = webxrPose7(grip);
+  const v = webxrPose7(viewer);
+  if (g === null || v === null) return null;
+  const position: Vec3 = [g[0], g[1] + height, g[2]];
+  const dx = v[0] - position[0];
+  const dz = v[2] - position[2];
+  // the panel's +z points at the viewer (horizontally)
+  const angle = Math.hypot(dx, dz) < 1e-6 ? 0 : Math.atan2(dx, dz);
+  return { position, quaternion: yawQuat(angle) };
+}
+
+/** A point fixed in the viewer's view: `offset` in the viewer's axes (x right, y up, -z ahead). */
+export function headLocked(viewer: PoseLike, offset: Vec3): Placement | null {
+  const v = webxrPose7(viewer);
+  if (v === null) return null;
+  const q = quatNormalize(v.slice(3));
+  return { position: add([v[0], v[1], v[2]], quatRotate(q, offset)), quaternion: q };
+}
