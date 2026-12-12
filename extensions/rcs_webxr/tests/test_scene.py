@@ -233,8 +233,11 @@ def test_invisible_geoms_are_skipped(model):
 def test_report_summary(model):
     report = export_scene(model).report
     text = report.summary()
-    assert f"{model.nbody} bodies" in text and "skipped: group: 1" in text
-    assert "warning: geom 'ground': type hfield is not supported, skipped" in text
+    assert f"{model.nbody} bodies" in text and "0 meshes" in text and "skipped: group: 1" in text
+    assert report.triangles == report.vertices == report.mesh_bytes == report.texture_bytes == 0
+    assert not report.over_budget
+    with pytest.raises(ValueError, match="max_texture_size"):
+        export_scene(model, max_texture_size=0)
 
 
 def test_geometry_matches_mujoco_in_moved_configuration(model):
