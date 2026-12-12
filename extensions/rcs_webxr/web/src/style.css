@@ -136,3 +136,19 @@ button {
 .recording-dot[hidden] {
   display: none;
 }
+/* the <video> elements of the camera windows: in the document (so the browser decodes and presents them),
+   but invisible; the pictures are drawn as textures in the 3D view */
+.camera-videos {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 2px;
+  height: 2px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.camera-videos video {
+  width: 2px;
+  height: 2px;
+}

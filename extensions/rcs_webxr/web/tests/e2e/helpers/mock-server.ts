@@ -67,6 +67,7 @@ export class MockConnection {
   /** frames that failed to decode (should stay empty) */
   readonly invalid: string[] = [];
   close: CloseRecord | null = null;
+  readonly #listeners = new Set<(msg: ToServerMessage) => void>();
 
   constructor(socket: WebSocket, index: number, welcome: (hello: Hello, conn: MockConnection) => Welcome) {
     this.socket = socket;
@@ -90,6 +91,19 @@ export class MockConnection {
   /** Closes the connection from the server side. */
   closeWith(code: number, reason = ""): void {
     this.socket.close(code, reason);
+  }
+
+  /** Calls `listener` with every message decoded after this call; returns a function that removes it. */
+  onMessage(listener: (msg: ToServerMessage) => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  /** Delivers a decoded message to the listeners (called by the server). */
+  notify(msg: ToServerMessage): void {
+    for (const listener of [...this.#listeners]) listener(msg);
   }
 
   get inputs(): Input[] {
@@ -222,6 +236,7 @@ export class MockServer {
         return;
       }
       conn.received.push(msg);
+      conn.notify(msg);
       if (msg.type === "hello") {
         conn.hello = msg;
         if (this.#options.onHello?.(conn, msg) === false) return;

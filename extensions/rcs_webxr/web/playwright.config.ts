@@ -18,7 +18,20 @@ export default defineConfig({
     headless: true,
     trace: "retain-on-failure",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        launchOptions: {
+          // camera windows over real WebRTC between two pages of this browser (tests/README.md):
+          // - host candidates with real addresses instead of mDNS names, which need multicast to resolve
+          // - videos play without a user gesture, as muted autoplay does in the Quest browser
+          args: ["--disable-features=WebRtcHideLocalIpsWithMdns", "--autoplay-policy=no-user-gesture-required"],
+        },
+      },
+    },
+  ],
   webServer: {
     // serve the built bundle, as the Python package does
     command: `npm run build && npm run preview -- --port ${String(port)}`,

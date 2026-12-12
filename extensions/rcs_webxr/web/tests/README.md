@@ -88,6 +88,29 @@ foreign-host page is served through `page.route` under the name `robot-pc.test`.
   `sceneInfo(page)`, `waitForScene(page, predicate)`, `geomPose(page, index)` and `renderNow(page)` read the
   debug hook; `poseError` compares a drawn pose with MuJoCo's.
 
+- `camera-sender.ts`: the server side of the camera windows over real WebRTC, without native Node modules.
+  `CameraSender.open(context)` opens a second page in the same browser that plays the "server peer": per app
+  connection (`sender.connect(conn, windows)`) it creates an `RTCPeerConnection` with one send-only video
+  transceiver per window (H.264 preferred), fed by `canvas.captureStream()` of a test pattern (`quadrants`
+  for mono windows, `stereo`: left image red and right image blue side by side, `stereo-edges`, `solid`). The
+  helper relays the signalling through the mock server in the Python server's order: `rtc_offer` with all
+  candidates in its SDP, the end-of-candidates marker, then `video_windows` with each `track_id` set to its
+  transceiver's mid (`windowsFirst` sends the list first); the app's `rtc_answer` and trickled candidates go
+  back to the sender page (`MockConnection.onMessage`). `SenderPeer` re-offers when windows are added or
+  removed (`add`, `remove`), stops and resumes a window's frames (`stop`, `resume`) and reports the codec in
+  use. `near(rgba, rgb)` compares a read-back colour with a tolerance (the codec is lossy).
+
+### Chromium flags (`playwright.config.ts`)
+
+The camera-window tests connect two pages of one headless Chromium over WebRTC. Two launch flags make that
+work on any machine:
+
+- `--disable-features=WebRtcHideLocalIpsWithMdns`: host candidates carry real addresses instead of mDNS
+  `.local` names, which would need multicast DNS on the test machine to resolve.
+- `--autoplay-policy=no-user-gesture-required`: the app's `<video>` elements play without a click. The app
+  itself only relies on muted autoplay (allowed without a gesture in Chromium and the Quest browser) and
+  retries refused playback on the next user gesture.
+
 ### Scene fixtures and the debug hook
 
 The scene tests replay real exporter output. `tests/fixtures/generate_scene_fixtures.py` builds a model, exports
@@ -110,6 +133,15 @@ With `?debug=1` the page exposes `window.rcsWebxr.ui` (in-headset panels and ray
 counts, applied state `seq`, cached asset ids, `renderer.info` memory and render counters, robot-frame pose,
 camera), `geomPose(i)` / `bodyPose(i)` (pose relative to the scene root, i.e. MuJoCo's world frame, and in
 three.js world coordinates) and `renderNow()`. Without the parameter nothing is exposed.
+
+`window.rcsWebxr.camera` (`src/render/camera-debug.ts`) covers the camera windows: `info()` (video link
+state, answers, per window its track, frames received, video size, playback, pose and picture layers; the
+number of `<video>` elements and textures), `picturePoint(name, u, v)` (world point of a point of a
+window's picture), `lookAt(name)` (points the desktop camera at a window) and the pixel probes, which read
+the colours actually drawn at points `[u, v]` of a window's picture (u from the left, v from the top) from
+the framebuffer right after a render: `probeDesktop(name, points)` renders the desktop view;
+`probeXr(name, points)` resolves after the next XR frame with, per eye camera of three.js's XR camera, its
+viewport, layer mask and the pixels, so per-eye visibility is the real layer assignment.
 
 ### IWER details the helpers handle
 

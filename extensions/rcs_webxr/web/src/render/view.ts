@@ -73,6 +73,8 @@ export class View {
   #renders = 0;
   /** called right before every render, e.g. to apply the newest body poses */
   beforeRender: (() => void) | null = null;
+  /** called right after every render (diagnostics read the drawn pixels here) */
+  afterRender: (() => void) | null = null;
 
   constructor(container: HTMLElement) {
     this.#container = container;
@@ -172,6 +174,7 @@ export class View {
     this.beforeRender?.();
     this.renderer.render(this.scene, this.camera);
     this.#renders += 1;
+    this.afterRender?.();
   }
 
   /** Number of renders so far (diagnostics). */

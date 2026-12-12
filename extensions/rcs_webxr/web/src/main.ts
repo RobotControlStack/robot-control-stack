@@ -30,7 +30,9 @@ import type { XrInputSourceLike } from "./xr/sample";
 import { XrSessionManager } from "./xr/session";
 import { webrtcPeerFactory } from "./camera/peer-webrtc";
 import { VideoSignalling } from "./camera/signalling";
-import { WindowTracks } from "./camera/track-map";
+import { CameraWindows } from "./camera/windows";
+import { createCameraDebug } from "./render/camera-debug";
+import { CameraView } from "./render/camera-view";
 
 async function immersiveArSupported(): Promise<boolean> {
   const xr = navigator.xr;
@@ -161,6 +163,19 @@ async function main(): Promise<void> {
   view.beforeRender = () => {
     scene.applyState();
   };
+  // camera windows: textures are updated when their video has a new frame; the desktop viewer renders then
+  const videoFrames = (): void => {
+    requestAnimationFrame(videoFrames);
+    if (view.renderer.xr.isPresenting || !cameraView.playing) return;
+    if (cameraView.poll(performance.now() / 1000)) view.render();
+  };
+  requestAnimationFrame(videoFrames);
+  // a refused autoplay is retried on the next user gesture
+  for (const type of ["pointerdown", "keydown"] as const) {
+    window.addEventListener(type, () => {
+      cameraView.retryPlay();
+    });
+  }
   shell.renderScene(sceneStatusText(scene.status), null);
   view.setStats(statsText(scene.status));
   scene.events.on("change", (status) => {
@@ -186,7 +201,9 @@ async function main(): Promise<void> {
     console.error("rcs_webxr: building the scene failed", error);
   });
   // camera windows: WebRTC video negotiated over the socket; a failure here never affects input or the scene
-  const videoTracks = new WindowTracks<MediaStreamTrack>();
+  const cameraWindows = new CameraWindows<MediaStreamTrack>();
+  const videoTracks = cameraWindows.tracks;
+  const cameraView = new CameraView(view.robotRoot, document.body, cameraWindows);
   const signalling = new VideoSignalling<MediaStreamTrack>({
     createPeer: webrtcPeerFactory(),
     send: (msg) => connection.send(msg),
@@ -267,6 +284,7 @@ async function main(): Promise<void> {
       uiView.sync();
       feedback.onXrFrame(sample);
       feedbackView.sync(feedback);
+      cameraView.poll(time / 1000);
       view.setMarkerState(uiController.marker);
       view.setRobotFrame(robotFrame.pose);
       view.render();
@@ -279,7 +297,13 @@ async function main(): Promise<void> {
       app,
       acknowledgeReset: (answer: ResetAnswer) => uiController.acknowledgeReset(answer),
       // scene internals for the end-to-end tests, only with ?debug=1
-      ...(params.debug ? { scene: createSceneDebug(view, scene), ui: createUiDebug(uiController, uiView, feedback) } : {}),
+      ...(params.debug
+        ? {
+            scene: createSceneDebug(view, scene),
+            ui: createUiDebug(uiController, uiView, feedback),
+            camera: createCameraDebug(view, cameraView, cameraWindows, signalling),
+          }
+        : {}),
     },
   });
   window.addEventListener("pagehide", () => {
