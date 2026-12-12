@@ -129,9 +129,18 @@ The error message names the field path, e.g. `input.right.index_trigger: must be
 | 1000 | normal | either | orderly close | free |
 | 1001 | going away | server | server shuts down; browser page unloads | free |
 | 1009 | message too big | either | set by the WebSocket library when `max_size` is exceeded | free |
-| 4000 | `CLOSE_PROTOCOL_ERROR` | either | the peer sent a frame that failed to decode, or a message out of sequence (section 4) | `"<code>: <message>"`, truncated to 123 UTF-8 bytes |
+| 4000 | `CLOSE_PROTOCOL_ERROR` | either | the peer sent a frame that failed to decode, or a message out of sequence (section 4) | `"<code>: <message>"`, truncated to 123 UTF-8 bytes; see below for the reasons that are not decode errors |
 | 4001 | `CLOSE_VERSION_MISMATCH` | either | `hello` or `welcome` with another protocol version | `protocol version mismatch: server <S>, client <C>` (`version_mismatch_reason`) |
 | 4002 | `CLOSE_REPLACED` | server | a new connection took over the operator role of the same device (section 4.2) | free |
+
+Besides the decode error codes above, the server uses two more `<code>` prefixes in 4000 close reasons, for
+problems that are not decode errors:
+
+| Situation | Close reason |
+| --- | --- |
+| any other message before `hello` | `out_of_sequence: <type> before hello` |
+| a second `hello` on the same connection | `out_of_sequence: a second hello` |
+| no `hello` within 5 s of the socket opening | `timeout: no hello within 5.0 s` (the configured timeout) |
 
 The browser shows the close reason in the status line. On 4001 it tells the user to reload the page (the page
 and server must come from the same install), and does not reconnect automatically. After any other close it
@@ -231,8 +240,10 @@ rotation, scene 5, seq 258, time 0.5):
 | ... | 8·V | f32[V][2] | UVs, if bit 1 |
 
 All per-vertex arrays share the vertex index (non-indexed attributes in three.js terms are not needed; use
-the faces as the index buffer). An exporter whose model has separate normal or texture-coordinate indices
-duplicates vertices. Checks, in order: header length (`bad_binary`), flags (`bad_binary`), total length equals
+the faces as the index buffer). UVs have their origin at the **bottom-left** of the texture image (OpenGL
+convention, which three.js uses with its default `texture.flipY = true`): `(0, 0)` is the first pixel of the
+last image row. MuJoCo puts the first image row at `v = 0`, so the exporter writes `v' = 1 - v`. An exporter
+whose model has separate normal or texture-coordinate indices duplicates vertices. Checks, in order: header length (`bad_binary`), flags (`bad_binary`), total length equals
 `48 + 12V + 12F + (12V if normals) + (8V if UVs)` (`bad_binary`), then values (`invalid_value`): all floats
 finite, `V >= 1` and `F >= 1`, every face index `< V`, and the id equals the SHA-256 of bytes 36..end.
 
@@ -253,8 +264,11 @@ Checks, in order: header length, format, reserved bytes, total length equals `52
 values (`invalid_value`): `1 <= width, height <= 16384`, data starts with the PNG signature
 (`89 50 4E 47 0D 0A 1A 0A`) or the JPEG signature (`FF D8 FF`) matching the format, id matches the content.
 The decoder does not decode the image; `width` and `height` are what the exporter states. Textures are sent
-as JPEG, or as PNG when they have an alpha channel. MuJoCo's 2D textures are exported as they are; cube and
-skybox textures are not part of protocol version 1.
+as JPEG, or as PNG when they have an alpha channel. The colour values are **sRGB** encoded (as MuJoCo's
+texture data and ordinary image files are); the browser marks them as sRGB (`texture.colorSpace =
+SRGBColorSpace` in three.js) so that they are linearised before lighting. Their UV origin is bottom-left,
+see 5.2. MuJoCo's 2D textures are exported as they are; cube and skybox textures are not part of protocol
+version 1.
 
 ### 5.4 Asset ids
 
@@ -285,8 +299,10 @@ Rules:
 
 - **Body order.** Row `i` of every `state` frame belongs to `manifest.bodies[i]`. `bodies[0]` is the root
   (MuJoCo's world body, `parent == -1`) and is always present; every other body has `0 <= parent < i`.
-  Bodies the exporter skips (`no_rendered_objects`) are not in the manifest; bodies in `no_tracked_objects`
-  keep their initial pose (the server repeats it). A state frame always has exactly `len(bodies)` rows.
+  The manifest lists every body of the model, so `bodies[i]` is MuJoCo body `i` and a state frame is a plain
+  copy of `xpos`/`xquat`. Bodies in `no_rendered_objects` stay in the manifest; the exporter only skips
+  their geoms. Bodies in `no_tracked_objects` keep their initial pose (the server repeats it). A state frame
+  always has exactly `len(bodies)` rows.
 - Until the first `state` frame arrives, bodies are drawn at `BodySpec.pos`/`rot` (initial world pose).
 - The browser **ignores** (does not reject) a `state` frame whose `scene_id` is not the scene currently shown
   or whose row count differs from `len(manifest.bodies)`. Such frames can legally arrive around a scene
@@ -352,6 +368,12 @@ The operator's browser sends `session` when something changes:
 and no reset pending; `xr_exited` ends all of these (an unanswered pop-up is dropped with the session). The
 server logs every event with its arrival time (a `tracking_reset` with a warning).
 
+**Reconnect during an XR session.** The server forgets the session state of a connection when it closes, and
+a new connection starts without a session. When the browser reconnects while its `immersive-ar` session
+still runs, it therefore sends, right after `welcome`, `xr_entered` and then, as far as they currently apply,
+`hidden`, `menu_opened` and `tracking_reset` (an unanswered pop-up). `input.seq` restarts at 0 on the new
+connection.
+
 ### 8.3 Hold rules
 
 The server (the `MetaQuest3` device) makes the robot **hold**, i.e. reports both index triggers as released
@@ -366,7 +388,10 @@ The server (the `MetaQuest3` device) makes the robot **hold**, i.e. reports both
 - per hand: `tracked` is false (that hand's index trigger reads as released).
 
 The first `input` after any of these ends is delivered with the index triggers released, so the operator
-re-clutches and the robot cannot jump. In addition, as defence in depth, the browser itself sends
+re-clutches and the robot cannot jump. While the whole controller holds (no XR session, `hidden`, menu open,
+reset pending), button press callbacks (`MetaQuest3.register_button_press_event`) do not fire either, so that
+a button pressed in the menu does not start a recording; a button that is still held when the hold ends
+does not fire then, only a new press does. In addition, as defence in depth, the browser itself sends
 `index_trigger: 0` for both hands while the menu is open or a reset is pending.
 
 ### 8.4 Alignment
