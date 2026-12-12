@@ -5,13 +5,17 @@ import "./style.css";
 
 import { AppController } from "./app/controller";
 import { parseParams } from "./app/params";
-import { headsetNow } from "./net/clock";
+import { UiController } from "./app/ui-controller";
+import { headsetNow, headsetSeconds } from "./net/clock";
 import { Connection } from "./net/connection";
 import { createSceneDebug } from "./render/debug";
+import { createUiDebug } from "./render/ui-debug";
 import { View } from "./render/view";
+import { XrUiView } from "./render/xr-ui-view";
 import { AssetCache } from "./scene/asset-cache";
 import { SceneController, sceneStatusText, statsText } from "./scene/controller";
 import { decodeTexture } from "./scene/texture-decode";
+import { PanelDom } from "./ui/panel-dom";
 import { ShellView } from "./ui/shell";
 import { StaticRobotFrame } from "./xr/robot-frame";
 import type { RobotFrame } from "./xr/robot-frame";
@@ -98,6 +102,22 @@ async function main(): Promise<void> {
   const view = new View(shell.viewport);
   view.setRobotFrame(robotFrame.pose);
 
+  // the menu window: in the headset as panels in the scene, on the page as HTML (same state machine)
+  const uiController = new UiController(app, {
+    exitXr: () => {
+      void xrSession?.exit();
+    },
+  });
+  const uiView = new XrUiView(uiController.ui, (id) => uiController.metersPerPixel(id));
+  view.scene.add(uiView.group);
+  const menuDom = new PanelDom(shell.menu, "menu", (id, repeat) => {
+    uiController.menu.activate(id, repeat);
+  });
+  menuDom.render(uiController.menu.spec());
+  uiController.menu.events.on("change", () => {
+    menuDom.render(uiController.menu.spec());
+  });
+
   const scene = new SceneController({
     parent: view.robotRoot,
     cache: assetCache,
@@ -153,6 +173,7 @@ async function main(): Promise<void> {
       app.state.xrEntered();
     },
     onExited: () => {
+      uiView.hide();
       scene.setXrMode(false);
       view.setXr(false);
       app.state.xrExited();
@@ -166,7 +187,10 @@ async function main(): Promise<void> {
     },
     onFrame: (time, frame, referenceSpace) => {
       robotFrame.update(frame, referenceSpace);
-      app.onXrFrame(sampleFrame(frame, referenceSpace, time));
+      const sample = sampleFrame(frame, referenceSpace, time);
+      app.onXrFrame(sample);
+      uiController.onXrFrame(sample, headsetSeconds(performance.timeOrigin, time));
+      uiView.sync();
       view.setRobotFrame(robotFrame.pose);
       view.render();
     },
@@ -178,7 +202,7 @@ async function main(): Promise<void> {
       app,
       acknowledgeReset: app.acknowledgeReset.bind(app),
       // scene internals for the end-to-end tests, only with ?debug=1
-      ...(params.debug ? { scene: createSceneDebug(view, scene) } : {}),
+      ...(params.debug ? { scene: createSceneDebug(view, scene), ui: createUiDebug(uiController, uiView) } : {}),
     },
   });
   window.addEventListener("pagehide", () => {

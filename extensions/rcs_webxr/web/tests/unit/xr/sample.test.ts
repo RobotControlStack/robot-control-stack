@@ -35,8 +35,8 @@ describe("sampleFrame", () => {
     const s = sampleFrame(frame([right, left], new Map<object, PoseLike>([[leftGrip, lp], [rightGrip, rp]]), head), REF, 123.5);
     expect(s.time).toBe(123.5);
     expect(s.sources).toEqual([right, left]);
-    expect(s.left).toEqual({ source: left, grip: lp });
-    expect(s.right).toEqual({ source: right, grip: rp });
+    expect(s.left).toEqual({ source: left, grip: lp, ray: null });
+    expect(s.right).toEqual({ source: right, grip: rp, ray: null });
     expect(s.viewer).toBe(head);
   });
 
@@ -45,8 +45,8 @@ describe("sampleFrame", () => {
     const noGrip: XrInputSourceLike = { handedness: "left", gamepad: gamepad(), hand: null };
     const failing: XrInputSourceLike = { handedness: "right", gamepad: gamepad(), gripSpace: space, hand: null };
     let s = sampleFrame(frame([noGrip, failing], new Map([[space, "throw" as const]]), null), REF, 0);
-    expect(s.left).toEqual({ source: noGrip, grip: null });
-    expect(s.right).toEqual({ source: failing, grip: null });
+    expect(s.left).toEqual({ source: noGrip, grip: null, ray: null });
+    expect(s.right).toEqual({ source: failing, grip: null, ray: null });
     expect(s.viewer).toBeNull();
 
     s = sampleFrame(frame([{ ...failing, gripSpace: null }], new Map(), null), REF, 0);
@@ -54,14 +54,26 @@ describe("sampleFrame", () => {
     s = sampleFrame(frame([failing], new Map(), null), REF, 0);
     expect(s.right.grip).toBeNull();
     s = sampleFrame(frame([], new Map(), null), REF, 0);
-    expect(s.left).toEqual({ source: null, grip: null });
+    expect(s.left).toEqual({ source: null, grip: null, ray: null });
   });
 
   it("ignores tracked hands", () => {
     const space = {};
     const hand: XrInputSourceLike = { handedness: "left", gamepad: null, gripSpace: space, hand: {} };
     const s = sampleFrame(frame([hand], new Map([[space, xrPose({ position: [0, 0, 0] })]]), null), REF, 0);
-    expect(s.left).toEqual({ source: null, grip: null });
+    expect(s.left).toEqual({ source: null, grip: null, ray: null });
+  });
+
+  it("reads the target-ray pose next to the grip pose", () => {
+    const grip = {};
+    const ray = {};
+    const right: XrInputSourceLike = { handedness: "right", gamepad: gamepad(), gripSpace: grip, targetRaySpace: ray, hand: null };
+    const gp = xrPose({ position: [0.2, 1, -0.3] });
+    const rp = xrPose({ position: [0.2, 1.01, -0.32] });
+    const s = sampleFrame(frame([right], new Map<object, PoseLike>([[grip, gp], [ray, rp]]), null), REF, 0);
+    expect(s.right).toEqual({ source: right, grip: gp, ray: rp });
+    const noRayPose = sampleFrame(frame([right], new Map<object, PoseLike>([[grip, gp]]), null), REF, 0);
+    expect(noRayPose.right.ray).toBeNull();
   });
 
   it("treats a throwing viewer pose as missing", () => {

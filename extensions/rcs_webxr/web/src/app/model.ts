@@ -2,6 +2,7 @@
 // and pure functions that turn it into text and button states. The DOM layer only renders this.
 
 import type { ConnectionState, RttInfo } from "../net/connection";
+import type { StatusInfo } from "../protocol/codec";
 import type { XrPhase } from "./app-state";
 import type { Role } from "./params";
 
@@ -30,6 +31,8 @@ export interface ShellModel {
   readonly menuPresses: number;
   /** `input` messages per second while sending; null otherwise */
   readonly inputRate: number | null;
+  /** the server's last `status` (recording, last command, text); null before the first */
+  readonly status: StatusInfo | null;
 }
 
 const CONNECTION_TEXT: Readonly<Record<ConnectionState, string>> = {

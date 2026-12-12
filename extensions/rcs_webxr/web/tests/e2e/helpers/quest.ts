@@ -7,6 +7,7 @@
 import { createRequire } from "node:module";
 
 import type { Page } from "@playwright/test";
+import { Matrix4, Quaternion, Vector3 } from "three";
 
 const require = createRequire(import.meta.url);
 /** UMD build of IWER; it defines the global `IWER`. */
@@ -67,6 +68,13 @@ export async function installQuest(page: Page, options: QuestOptions = {}): Prom
   }, options);
 }
 
+/** Orientation whose -z axis (a controller's pointing direction) points from `from` at `to`, WebXR axes. */
+export function lookQuat(from: V3, to: V3): Q4 {
+  const m = new Matrix4().lookAt(new Vector3(...from), new Vector3(...to), new Vector3(0, 1, 0));
+  const q = new Quaternion().setFromRotationMatrix(m);
+  return [q.x, q.y, q.z, q.w];
+}
+
 /** Drives the emulated Quest installed by `installQuest`. */
 export class Quest {
   constructor(readonly page: Page) {}
@@ -80,6 +88,11 @@ export class Quest {
       },
       [hand, position, quaternion] as const,
     );
+  }
+
+  /** Puts a controller at `position` with its pointing ray (IWER's target ray is the controller pose) aimed at `target`. */
+  async aimAt(hand: Hand, position: V3, target: V3): Promise<void> {
+    await this.setControllerPose(hand, position, lookQuat(position, target));
   }
 
   async setHeadsetPose(position: V3, quaternion: Q4 = [0, 0, 0, 1]): Promise<void> {

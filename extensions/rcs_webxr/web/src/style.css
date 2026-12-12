@@ -79,3 +79,40 @@ button {
   padding: 0.15rem 0.4rem;
   pointer-events: none;
 }
+
+.menu summary,
+.debug summary {
+  cursor: pointer;
+  margin-top: 1rem;
+}
+.panel-dom .panel-row {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  margin: 0.3rem 0;
+}
+.panel-dom .panel-row > * {
+  flex-basis: 0;
+  min-width: 0;
+}
+.panel-dom h2 {
+  margin: 0.6rem 0 0.2rem;
+  font-size: 1rem;
+}
+.panel-dom button {
+  padding: 0.3rem 0.4rem;
+}
+.panel-dom button[aria-pressed="true"] {
+  background: #2e7d4f;
+  color: #fff;
+}
+.panel-dom .panel-value {
+  text-align: center;
+  font-family: ui-monospace, monospace;
+}
+.panel-dom .tone-muted {
+  color: #aaa;
+}
+.panel-dom .tone-warning {
+  color: #ffb020;
+}

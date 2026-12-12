@@ -7,6 +7,7 @@ import type { HandName, InputSourceLike } from "./gamepad";
 
 export interface XrInputSourceLike extends InputSourceLike {
   readonly gripSpace?: object | null | undefined;
+  readonly targetRaySpace?: object | null | undefined;
 }
 
 export interface XrFrameLike {
@@ -20,6 +21,8 @@ export interface HandSample {
   readonly source: XrInputSourceLike | null;
   /** grip pose relative to the reference space; null if the source, its grip space or the pose is missing */
   readonly grip: PoseLike | null;
+  /** target-ray (pointing) pose relative to the reference space; null if missing */
+  readonly ray: PoseLike | null;
 }
 
 export interface FrameSample {
@@ -42,10 +45,18 @@ function safePose(read: () => PoseLike | null | undefined): PoseLike | null {
   }
 }
 
+function spacePose(frame: XrFrameLike, referenceSpace: object, space: object | null | undefined): PoseLike | null {
+  if (space === null || space === undefined) return null;
+  return safePose(() => frame.getPose(space, referenceSpace));
+}
+
 function hand(frame: XrFrameLike, referenceSpace: object, source: XrInputSourceLike | null): HandSample {
-  const space = source?.gripSpace;
-  if (source === null || space === null || space === undefined) return { source, grip: null };
-  return { source, grip: safePose(() => frame.getPose(space, referenceSpace)) };
+  if (source === null) return { source, grip: null, ray: null };
+  return {
+    source,
+    grip: spacePose(frame, referenceSpace, source.gripSpace),
+    ray: spacePose(frame, referenceSpace, source.targetRaySpace),
+  };
 }
 
 /** Samples one XR frame. */

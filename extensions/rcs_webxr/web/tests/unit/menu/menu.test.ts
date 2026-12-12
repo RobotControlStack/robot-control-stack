@@ -1,0 +1,139 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { MENU_IDS, MENU_WIDTH_PX, Menu } from "../../../src/menu/menu";
+import type { MenuSection } from "../../../src/menu/menu";
+import { button, layoutPanel, textRow } from "../../../src/panel/layout";
+import type { PanelRow } from "../../../src/panel/layout";
+import type { PointerEvent } from "../../../src/panel/pointer";
+import { Emitter } from "../../../src/util/emitter";
+
+function ids(menu: Menu): string[] {
+  return menu.spec().rows.flatMap((r) => r.items.map((i) => i.id));
+}
+
+function item(menu: Menu, id: string) {
+  return menu.spec().rows.flatMap((r) => r.items).find((i) => i.id === id);
+}
+
+function setup() {
+  const hooks = { close: vi.fn(), exitXr: vi.fn() };
+  const menu = new Menu(hooks);
+  const changes: number[] = [];
+  menu.events.on("change", () => changes.push(changes.length));
+  return { menu, hooks, changes };
+}
+
+class FakeSection implements MenuSection {
+  readonly events = new Emitter<{ change: null }>();
+  rowsValue: PanelRow[] = [];
+  handled: PointerEvent[] = [];
+
+  rows(): readonly PanelRow[] {
+    return this.rowsValue;
+  }
+
+  handle(event: PointerEvent): boolean {
+    if (!event.id.startsWith("camera-")) return false;
+    this.handled.push(event);
+    return true;
+  }
+
+  onChange(listener: () => void): () => void {
+    return this.events.on("change", listener);
+  }
+}
+
+describe("Menu", () => {
+  it("has the alignment, camera-window and status sections, Close and Exit AR", () => {
+    const { menu } = setup();
+    menu.setStatus([
+      { id: "connection", label: "Connection", value: "connected" },
+      { id: "rtt", label: "Round trip", value: "-", warning: true },
+    ]);
+    expect(ids(menu)).toEqual([
+      "menu-alignment",
+      MENU_IDS.alignByHand,
+      "menu-cameras",
+      "camera-none",
+      "menu-status",
+      "status-connection-label",
+      "status-connection",
+      "status-rtt-label",
+      "status-rtt",
+      MENU_IDS.close,
+      MENU_IDS.exitXr,
+    ]);
+    expect(item(menu, "status-rtt")).toMatchObject({ text: "-", tone: "warning" });
+    expect(menu.spec().width).toBe(MENU_WIDTH_PX);
+    // lays out without errors (unique ids)
+    expect(layoutPanel(menu.spec()).boxes.length).toBe(ids(menu).length);
+  });
+
+  it("keeps the same spec object until something changes", () => {
+    const { menu, changes } = setup();
+    const a = menu.spec();
+    expect(menu.spec()).toBe(a);
+    menu.setStatus([]);
+    expect(changes).toEqual([]);
+    menu.setStatus([{ id: "mode", label: "Mode", value: "simulation" }]);
+    menu.setStatus([{ id: "mode", label: "Mode", value: "simulation" }]);
+    expect(changes).toHaveLength(1);
+    expect(menu.spec()).not.toBe(a);
+  });
+
+  it("toggles Align by hand on click and ends it when the menu closes", () => {
+    const { menu, changes } = setup();
+    expect(item(menu, MENU_IDS.alignByHand)).toMatchObject({ kind: "toggle", on: false });
+    menu.handle({ type: "press", id: MENU_IDS.alignByHand });
+    expect(menu.alignByHand).toBe(false);
+    menu.handle({ type: "click", id: MENU_IDS.alignByHand });
+    expect(menu.alignByHand).toBe(true);
+    expect(item(menu, MENU_IDS.alignByHand)).toMatchObject({ on: true });
+    menu.setAlignByHand(true);
+    expect(changes).toHaveLength(1);
+    menu.closed();
+    expect(menu.alignByHand).toBe(false);
+  });
+
+  it("calls the hooks for Close and Exit AR and ignores unknown ids", () => {
+    const { menu, hooks } = setup();
+    menu.handle({ type: "click", id: MENU_IDS.close });
+    menu.handle({ type: "click", id: MENU_IDS.exitXr });
+    menu.handle({ type: "click", id: "nothing" });
+    expect(hooks.close).toHaveBeenCalledTimes(1);
+    expect(hooks.exitXr).toHaveBeenCalledTimes(1);
+  });
+
+  it("activates items like a single click, as the desktop page does", () => {
+    const { menu, hooks } = setup();
+    menu.activate(MENU_IDS.close, false);
+    expect(hooks.close).toHaveBeenCalledTimes(1);
+    const section = new FakeSection();
+    menu.setCameraWindows(section);
+    menu.activate("camera-step-p1", true);
+    expect(section.handled).toEqual([
+      { type: "press", id: "camera-step-p1" },
+      { type: "release", id: "camera-step-p1" },
+    ]);
+  });
+
+  it("hosts a registered camera-window section and follows its changes", () => {
+    const { menu, changes } = setup();
+    const section = new FakeSection();
+    menu.setCameraWindows(section);
+    expect(changes).toHaveLength(1);
+    expect(ids(menu)).toContain("camera-none");
+    section.rowsValue = [{ items: [button("camera-show-head", "Head")] }, textRow("camera-note", "1 window")];
+    section.events.emit("change", null);
+    expect(changes).toHaveLength(2);
+    expect(ids(menu)).toContain("camera-show-head");
+    expect(ids(menu)).not.toContain("camera-none");
+    menu.handle({ type: "click", id: "camera-show-head" });
+    expect(section.handled).toEqual([{ type: "click", id: "camera-show-head" }]);
+
+    menu.setCameraWindows(null);
+    section.events.emit("change", null);
+    expect(changes).toHaveLength(3);
+    expect(ids(menu)).toContain("camera-none");
+  });
+});

@@ -40,6 +40,8 @@ export class ShellView {
   readonly #sceneError: HTMLElement;
   /** the debug section; later commits add rows to it */
   readonly debug: HTMLElement;
+  /** container of the HTML copy of the in-headset menu */
+  readonly menu: HTMLElement;
   /** container for the 3D view */
   readonly viewport: HTMLElement;
 
@@ -84,6 +86,14 @@ export class ShellView {
     this.#sceneError = el(doc, "p", { className: "warning", testId: "scene-error" });
     this.#sceneError.hidden = true;
     panel.append(this.#xrNote, this.#message, this.#warning, this.#sceneError);
+
+    // the in-headset menu as HTML, for the desktop viewer and for debugging
+    const menu = el(doc, "details", { className: "menu", testId: "menu-panel" });
+    menu.open = true;
+    menu.append(el(doc, "summary", { text: "Menu" }));
+    this.menu = el(doc, "div", { className: "menu-body" });
+    menu.append(this.menu);
+    panel.append(menu);
 
     // debug panel: controls that will live in the headset (reset pop-up) once that UI exists
     const debug = el(doc, "details", { className: "debug", testId: "debug" });

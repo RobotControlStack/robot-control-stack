@@ -75,6 +75,7 @@ export class AppController {
       ...this.state.snapshot,
       menuPresses: 0,
       inputRate: null,
+      status: null,
     };
     const conn = this.connection.events;
     conn.on("state", (state) => {
@@ -95,8 +96,18 @@ export class AppController {
     conn.on("rtt", (rtt) => {
       this.#update({ rtt });
     });
+    conn.on("message", (msg) => {
+      if (msg.type === "status") this.#update({ status: msg.status });
+    });
     conn.on("closed", (info) => {
-      this.#update({ role: null, mode: null, clientId: null, rtt: null, lastClose: closeText(info.code, info.reason) });
+      this.#update({
+        role: null,
+        mode: null,
+        clientId: null,
+        rtt: null,
+        status: null,
+        lastClose: closeText(info.code, info.reason),
+      });
     });
     this.state.events.on("session", (c) => {
       this.#sendSession(c);

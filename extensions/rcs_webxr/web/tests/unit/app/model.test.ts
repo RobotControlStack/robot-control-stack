@@ -28,6 +28,7 @@ const BASE: ShellModel = {
   resetPending: false,
   menuPresses: 0,
   inputRate: null,
+  status: null,
 };
 
 describe("shell model", () => {

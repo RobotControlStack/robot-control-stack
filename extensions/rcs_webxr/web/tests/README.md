@@ -59,7 +59,12 @@ foreign-host page is served through `page.route` under the name `robot-pc.test`.
   it: `setControllerPose`, `setHeadsetPose` (WebXR axes of IWER's global space, which is the app's
   `local-floor` space), `setButton(hand, index, value)` by xr-standard index, `setThumbstick`,
   `setConnected`, `setEmulatedPosition`, `recenter` (fires the reference-space `reset`), `setVisibility`,
-  `gripOffset` (IWER's grip offset matrix, to compute expected grip poses).
+  `gripOffset` (IWER's grip offset matrix, to compute expected grip poses), `aimAt(hand, position, target)`
+  (points a controller's ray, which in IWER is the controller pose's -z axis, at a world point); `lookQuat`.
+- `ui.ts`: the in-headset UI through the `?debug=1` hook `window.rcsWebxr.ui` (`src/render/ui-debug.ts`):
+  `panelInfo(page, id)` (shown, pose, size, item ids, hovered and pressed items), `itemCenter` (world point of
+  an item, to aim at), `itemText`; `pointAt(quest, conn, panel, item, hand)` and `clickItem(...)` aim a
+  controller ray at an item and pull and release its index trigger.
 
 - `mock-server.ts` also has `conn.sendBinary(bytes)` to send a pre-encoded binary frame unchanged.
 - `scene.ts`: scene fixtures and the page's scene diagnostics. `smallScene()` / `fr3Scene()` load a fixture
@@ -86,7 +91,8 @@ and writes `expected.json` with MuJoCo's own world pose (`geom_xpos`/`geom_xmat`
   `rcs_webxr.scene`. Without such a Python it writes the reason to `generated/fr3-duo.unavailable`, and the
   FR3 test is skipped with that message.
 
-With `?debug=1` the page exposes `window.rcsWebxr.scene` (`src/render/debug.ts`): `info()` (scene status,
+With `?debug=1` the page exposes `window.rcsWebxr.ui` (in-headset panels and rays, see `ui.ts` above) and
+`window.rcsWebxr.scene` (`src/render/debug.ts`): `info()` (scene status,
 counts, applied state `seq`, cached asset ids, `renderer.info` memory and render counters, robot-frame pose,
 camera), `geomPose(i)` / `bodyPose(i)` (pose relative to the scene root, i.e. MuJoCo's world frame, and in
 three.js world coordinates) and `renderNow()`. Without the parameter nothing is exposed.

@@ -67,14 +67,19 @@ export function xrPose(init: XrPoseInit): PoseLike {
 export interface HandInit {
   pad?: PadState | null;
   grip?: XrPoseInit | null;
+  ray?: XrPoseInit | null;
 }
 
 /** A frame sample with the given controllers (omitted hands have no input source). */
 export function frameSample(init: { time?: number; left?: HandInit; right?: HandInit; viewer?: XrPoseInit | null }): FrameSample {
   const hand = (name: "left" | "right", h: HandInit | undefined): HandSample => {
-    if (h === undefined) return { source: null, grip: null };
+    if (h === undefined) return { source: null, grip: null, ray: null };
     const source = controller(name, h.pad === undefined ? {} : h.pad);
-    return { source, grip: h.grip === undefined || h.grip === null ? null : xrPose(h.grip) };
+    return {
+      source,
+      grip: h.grip === undefined || h.grip === null ? null : xrPose(h.grip),
+      ray: h.ray === undefined || h.ray === null ? null : xrPose(h.ray),
+    };
   };
   const left = hand("left", init.left);
   const right = hand("right", init.right);
@@ -85,4 +90,15 @@ export function frameSample(init: { time?: number; left?: HandInit; right?: Hand
     right,
     viewer: init.viewer === undefined || init.viewer === null ? null : xrPose(init.viewer),
   };
+}
+
+/** A target-ray pose at `from` whose -z axis points at `target` (WebXR axes); `target` must not be straight behind. */
+export function aimRay(from: readonly [number, number, number], target: readonly number[]): XrPoseInit {
+  const d = [(target[0] ?? 0) - from[0], (target[1] ?? 0) - from[1], (target[2] ?? 0) - from[2]];
+  const n = Math.hypot(d[0] ?? 0, d[1] ?? 0, d[2] ?? 0);
+  const [dx, dy, dz] = d.map((v) => v / n) as [number, number, number];
+  // the shortest rotation from (0, 0, -1) to (dx, dy, dz): axis (0, 0, -1) x d = (dy, -dx, 0), w = 1 + (0, 0, -1).d
+  const w = 1 - dz;
+  const qn = Math.hypot(dy, dx, w);
+  return { position: [...from], orientation: [dy / qn, -dx / qn, 0, w / qn] };
 }
