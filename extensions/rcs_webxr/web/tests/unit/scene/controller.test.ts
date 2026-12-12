@@ -90,6 +90,7 @@ describe("SceneController", () => {
       receiving: null,
       building: false,
       error: null,
+      stateRate: null,
     });
   });
 

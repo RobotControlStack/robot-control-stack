@@ -4,11 +4,12 @@
 
 import type * as THREE from "three";
 
-import type { ToBrowserMessage, TextureAsset } from "../protocol/codec";
+import type { StateFrame, ToBrowserMessage, TextureAsset } from "../protocol/codec";
 import { Emitter } from "../util/emitter";
 import type { AssetCache } from "./asset-cache";
 import { buildScene } from "./builder";
 import type { BuildOptions, BuiltScene, DecodedImage } from "./builder";
+import { StateBuffer } from "./state";
 import { SceneTransfer } from "./transfer";
 import type { CompleteScene, TransferError, TransferProgress } from "./transfer";
 
@@ -30,9 +31,11 @@ export interface SceneStatus {
   readonly building: boolean;
   /** the last error (transfer or build), cleared when a scene is shown */
   readonly error: string | null;
+  /** `state` frames per second accepted, or null */
+  readonly stateRate: number | null;
 }
 
-export const EMPTY_STATUS: SceneStatus = { shown: null, receiving: null, building: false, error: null };
+export const EMPTY_STATUS: SceneStatus = { shown: null, receiving: null, building: false, error: null, stateRate: null };
 
 export interface SceneControllerOptions {
   /** the node the scene root is added to: the robot-frame node */
@@ -44,6 +47,8 @@ export interface SceneControllerOptions {
   readonly showFloorInXr?: boolean;
   /** ms clock (performance.now) */
   readonly now?: () => number;
+  /** called for every accepted `state` frame (e.g. to request a render); keep it cheap */
+  readonly onState?: () => void;
 }
 
 export type SceneControllerEvents = {
@@ -72,6 +77,7 @@ export function sceneStatusText(status: SceneStatus): string {
     parts.push(`receiving scene ${String(r.sceneId)}: ${String(r.held)}/${String(r.total)} assets`);
   }
   if (status.building) parts.push("building");
+  if (status.stateRate !== null) parts.push(`state ${status.stateRate.toFixed(0)} Hz`);
   return parts.length === 0 ? "no scene" : parts.join("; ");
 }
 
@@ -99,6 +105,7 @@ export class SceneController {
   readonly events = new Emitter<SceneControllerEvents>();
   readonly cache: AssetCache;
   readonly transfer: SceneTransfer;
+  readonly state = new StateBuffer();
   readonly #options: SceneControllerOptions;
   readonly #now: () => number;
   #scene: BuiltScene | null = null;
@@ -115,7 +122,9 @@ export class SceneController {
     this.cache = options.cache;
     this.#now = options.now ?? (() => performance.now());
     this.transfer = new SceneTransfer(this.cache);
-    this.transfer.events.on("begin", () => {
+    this.transfer.events.on("begin", (manifest) => {
+      // from scene_begin on, frames of the old scene are ignored (protocol/README.md section 6)
+      this.state.accept(manifest.scene_id);
       this.#update({ receiving: { sceneId: this.transfer.pending?.scene_id ?? 0, held: 0, total: 0 } });
     });
     this.transfer.events.on("progress", (progress) => {
@@ -129,6 +138,7 @@ export class SceneController {
       this.#clear(sceneId);
     });
     this.transfer.events.on("error", (error) => {
+      this.state.accept(this.#scene?.manifest.scene_id ?? null);
       this.#update({ receiving: null, error: error.message });
       this.events.emit("transferError", error);
     });
@@ -167,6 +177,9 @@ export class SceneController {
       case "scene_clear":
         this.transfer.clear(msg.scene_id);
         return true;
+      case "state":
+        this.#onState(msg.frame);
+        return true;
       default:
         return false;
     }
@@ -175,7 +188,23 @@ export class SceneController {
   /** The connection closed: an unfinished transfer is abandoned; the scene on screen stays. */
   connectionLost(): void {
     this.transfer.abort();
-    if (this.#status.receiving !== null) this.#update({ receiving: null });
+    this.state.reset();
+    this.state.accept(this.#scene?.manifest.scene_id ?? null);
+    if (this.#status.receiving !== null || this.#status.stateRate !== null) this.#update({ receiving: null, stateRate: null });
+  }
+
+  /**
+   * Writes the newest state frame into the shown scene's bodies; call right before each render. Returns
+   * whether a pose changed. Frames of another scene, or with another body count, are ignored.
+   */
+  applyState(): boolean {
+    const scene = this.#scene;
+    return scene !== null && this.state.apply(scene.manifest.scene_id, scene.bodies);
+  }
+
+  #onState(frame: StateFrame): void {
+    if (this.state.push(frame, this.#now())) this.#update({ stateRate: this.state.rate });
+    this.#options.onState?.();
   }
 
   /** Whether an immersive session runs: floor geoms are hidden then (unless `showFloorInXr`). */
@@ -215,6 +244,9 @@ export class SceneController {
     built.setXrMode(this.#inXr, this.#options.showFloorInXr ?? false);
     this.#options.parent.add(built.root);
     this.transfer.setShown(complete.manifest);
+    if (this.transfer.pending === null) this.state.accept(complete.manifest.scene_id);
+    // a frame of this scene may have arrived before it was shown
+    this.state.sceneChanged();
     const m = complete.manifest;
     this.#update({
       building: false,
@@ -251,7 +283,8 @@ export class SceneController {
     this.#scene.dispose();
     this.#scene = null;
     this.transfer.setShown(null);
-    this.#update({ shown: null });
+    this.state.reset();
+    this.#update({ shown: null, stateRate: null });
     this.events.emit("cleared", sceneId);
   }
 

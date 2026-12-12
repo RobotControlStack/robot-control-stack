@@ -49,6 +49,8 @@ export class View {
   readonly robotRoot = new THREE.Group();
   readonly #container: HTMLElement;
   #renderRequested = false;
+  /** called right before every render, e.g. to apply the newest body poses */
+  beforeRender: (() => void) | null = null;
 
   constructor(container: HTMLElement) {
     this.#container = container;
@@ -93,6 +95,7 @@ export class View {
   }
 
   render(): void {
+    this.beforeRender?.();
     this.renderer.render(this.scene, this.camera);
   }
 

@@ -102,7 +102,14 @@ async function main(): Promise<void> {
     cache: assetCache,
     decodeTexture: (asset) => decodeTexture(asset),
     showFloorInXr: params.showFloorInXr,
+    onState: () => {
+      view.requestRender();
+    },
   });
+  // the newest state frame is written into the bodies right before each render (desktop and XR frames)
+  view.beforeRender = () => {
+    scene.applyState();
+  };
   shell.renderScene(sceneStatusText(scene.status), null);
   scene.events.on("change", (status) => {
     shell.renderScene(sceneStatusText(status), status.error);
