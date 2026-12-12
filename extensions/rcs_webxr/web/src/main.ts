@@ -78,6 +78,10 @@ async function main(): Promise<void> {
     },
   });
   shell.render(app.model);
+  if (params.wsWarning !== null) {
+    shell.showWarning(params.wsWarning);
+    console.warn(`rcs_webxr: ${params.wsWarning}`);
+  }
   app.events.on("change", (model) => {
     shell.render(model);
   });

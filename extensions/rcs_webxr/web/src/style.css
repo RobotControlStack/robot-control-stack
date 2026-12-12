@@ -63,3 +63,8 @@ button {
   position: absolute;
   inset: 0;
 }
+.warning {
+  color: #ffb020;
+  border-left: 3px solid #ffb020;
+  padding-left: 0.5rem;
+}

@@ -37,7 +37,7 @@ export function setup(requested: Role = "operator"): Setup {
     now: clock.now,
   });
   const app = new AppController({
-    params: { deviceName: "Quest", role: requested, wsUrl: "ws://test/ws" },
+    params: { deviceName: "Quest", role: requested, wsUrl: "ws://test/ws", wsWarning: null },
     xrSupported: true,
     connection,
     robotFrame: new StaticRobotFrame(),

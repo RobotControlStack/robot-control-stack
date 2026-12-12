@@ -26,6 +26,12 @@ coverage and is exercised by the end-to-end tests.
 workers. Each test gets its own mock WebSocket server on a free port, and the page is pointed at it with the
 `?ws=` URL parameter.
 
+The page honours `?ws=` only when the WebSocket's host name equals the page's host name, or when the page
+itself is served from `localhost`, `127.0.0.1` or `[::1]` (as `vite preview` serves it in these tests).
+Otherwise it ignores the parameter, connects to `/ws` on its own origin and shows a warning (`warning` test
+id), so a crafted link cannot point a headset at another machine. `connection.spec.ts` checks both cases; the
+foreign-host page is served through `page.route` under the name `robot-pc.test`.
+
 ### Helpers (`tests/e2e/helpers/`)
 
 - `fixtures.ts`: the `test` object to import instead of Playwright's. Fixtures:
@@ -72,8 +78,9 @@ Import `test` and `expect` from `./helpers/fixtures`, request the fixtures you n
 
 ### Against the real Python server
 
-The page connects to `/ws` on its own origin unless `?ws=` names another WebSocket URL. To run a test
-against the real server instead of the mock:
+The page connects to `/ws` on its own origin unless `?ws=` names another WebSocket URL (honoured from a
+localhost page or for the page's own host, see above). To run a test against the real server instead of the
+mock:
 
 1. Start the server (e.g. `python -m rcs_webxr ... --no-tls`, once it exists) and note its URL.
 2. Either open the app served by the Python server itself (set Playwright's `baseURL` to the server's

@@ -162,3 +162,32 @@ test.describe("ping and pong", () => {
     expect(pong.ping_time).toBe(12.5);
   });
 });
+
+test.describe("the ?ws= override", () => {
+  test("is honoured on a page served from localhost", async ({ page, server }) => {
+    await openApp(page, server);
+    await expect(page.getByTestId("warning")).toBeHidden();
+  });
+
+  test("is ignored with a warning on a page served from another host", async ({ page, server, baseURL }) => {
+    // serve the built app under a non-local host name: Playwright answers the page's HTTP requests from the
+    // preview server, so no DNS entry is needed; the WebSocket is not routed
+    const origin = baseURL ?? "";
+    await page.route("http://robot-pc.test/**", async (route) => {
+      const url = new URL(route.request().url());
+      const response = await route.fetch({ url: `${origin}${url.pathname}${url.search}` });
+      await route.fulfill({ response });
+    });
+    const messages: string[] = [];
+    page.on("console", (msg) => messages.push(msg.text()));
+    await page.goto(`http://robot-pc.test${appUrl(server.url)}`);
+    await expect(page.getByTestId("warning")).toBeVisible();
+    await expect(page.getByTestId("warning")).toHaveText(
+      "Ignored the ws parameter: 127.0.0.1:" + new URL(server.url).port + " is not the host of this page; connecting to robot-pc.test instead.",
+    );
+    await expect(page.getByTestId("connection")).not.toHaveText("connected");
+    await page.waitForTimeout(1500);
+    expect(server.connections).toHaveLength(0);
+    expect(messages.some((m) => m.includes("Ignored the ws parameter"))).toBe(true);
+  });
+});

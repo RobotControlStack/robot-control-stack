@@ -36,6 +36,7 @@ export class ShellView {
   readonly #ackRealign: HTMLButtonElement;
   readonly #xrNote: HTMLElement;
   readonly #message: HTMLElement;
+  readonly #warning: HTMLElement;
   /** the debug section; later commits add rows to it */
   readonly debug: HTMLElement;
   /** container for the 3D view */
@@ -76,7 +77,9 @@ export class ShellView {
     panel.append(buttons);
     this.#xrNote = el(doc, "p", { className: "note", testId: "xr-note" });
     this.#message = el(doc, "p", { className: "note", testId: "message" });
-    panel.append(this.#xrNote, this.#message);
+    this.#warning = el(doc, "p", { className: "warning", testId: "warning" });
+    this.#warning.hidden = true;
+    panel.append(this.#xrNote, this.#message, this.#warning);
 
     // debug panel: controls that will live in the headset (reset pop-up) once that UI exists
     const debug = el(doc, "details", { className: "debug", testId: "debug" });
@@ -108,6 +111,12 @@ export class ShellView {
   /** Shows a one-line message, e.g. an error from requesting the XR session. */
   showMessage(text: string): void {
     this.#message.textContent = text;
+  }
+
+  /** Shows a persistent warning (e.g. an ignored `?ws=` parameter); an empty text hides it. */
+  showWarning(text: string): void {
+    this.#warning.textContent = text;
+    this.#warning.hidden = text === "";
   }
 
   render(model: ShellModel): void {
