@@ -7,8 +7,8 @@ bundle (``index.html`` at ``/``) and the WebSocket endpoint ``/ws``, over HTTPS 
 
 * the handshake (``hello`` within ``hello_timeout``, version check, ``welcome``) with the close codes 4000
   and 4001, the size limit for frames from the browser, and ``ping``/``pong`` in both directions;
-* the roles: the first browser that asks for it is the operator, everyone else is a viewer whose ``input``
-  and ``alignment`` are ignored;
+* the roles: one operator per device name, takeover by a new connection of the same device (close code
+  4002), everyone else is a viewer whose ``input`` and ``alignment`` are ignored;
 * per connection, an outgoing queue that keeps every message in order, except ``state`` frames, of which only
   the newest unsent one is kept. A slow browser therefore never blocks the caller, the simulation or the other
   browsers; it only misses intermediate states;
@@ -162,6 +162,8 @@ class _Connection:
     ping_seq: int = 0
     state_sent: int = 0
     state_dropped: int = 0
+    #: set when another connection took over its operator role; it is closed and ignored from then on
+    replaced: bool = False
     announced: bool = False
     tasks: list["asyncio.Task[None]"] = field(default_factory=list)
 
@@ -287,11 +289,14 @@ class WebXRServer:
         self._state_frame: bytes | None = None
         self._last_alignment: protocol.Alignment | None = None
         self._client_ids = itertools.count(1)
+        self._device_names: dict[str, int] = {}
 
         # what callers published, for validation in the calling thread
         self._published_lock = threading.Lock()
         self._published_scene: SceneManifest | None = None
         self._last_scene_id: int | None = None
+
+        self._background: set[asyncio.Task[None]] = set()
 
         self._handlers_lock = threading.Lock()
         self._handlers: dict[type[protocol.Message], list[Handler]] = {}
@@ -456,7 +461,7 @@ class WebXRServer:
 
     def on_connection(self, listener: ConnectionListener) -> Callable[[], None]:
         """Calls ``listener(client, connected)`` in the server thread after ``welcome`` and when a connection
-        ends. Returns a function that removes it."""
+        ends (for an operator that was taken over: when it is replaced). Returns a function that removes it."""
         with self._handlers_lock:
             self._connection_listeners.append(listener)
 
@@ -495,6 +500,33 @@ class WebXRServer:
     # devices and roles
     # -----------------------------------------------------------------------------------------------------------
 
+    def register_device(self, device_name: str) -> None:
+        """Declares the device name that may hold the operator role (``MetaQuest3(device_name)``).
+
+        Without a registered device every name may become operator. A server serves one device: registering a
+        second, different name raises ``ValueError``; registering the same name again is counted.
+        """
+        with self._state_lock:
+            others = [name for name in self._device_names if name != device_name]
+            if others:
+                msg = f"the rcs_webxr server already serves device {others[0]!r}, cannot add {device_name!r}"
+                raise ValueError(msg)
+            self._device_names[device_name] = self._device_names.get(device_name, 0) + 1
+
+    def unregister_device(self, device_name: str) -> None:
+        """Undoes one :meth:`register_device`."""
+        with self._state_lock:
+            count = self._device_names.get(device_name, 0)
+            if count <= 1:
+                self._device_names.pop(device_name, None)
+            else:
+                self._device_names[device_name] = count - 1
+
+    @property
+    def device_name(self) -> str | None:
+        with self._state_lock:
+            return next(iter(self._device_names), None)
+
     @property
     def operator(self) -> ClientInfo | None:
         """The connection that holds the operator role, if any."""
@@ -512,11 +544,19 @@ class WebXRServer:
         with self._state_lock:
             return self._last_alignment
 
-    def _grant_role(self, hello: protocol.Hello) -> Role:
-        """The first connection that asks for the operator role gets it; everyone else is a viewer."""
-        if hello.role == "operator" and self._operator is None:
-            return "operator"
-        return "viewer"
+    def _grant_role(self, hello: protocol.Hello) -> tuple[Role, _Connection | None]:
+        """Returns the role for ``hello`` and the operator connection it takes over (section 4.2)."""
+        if hello.role != "operator":
+            return "viewer", None
+        device = self.device_name
+        if device is not None and device != hello.device_name:
+            return "viewer", None
+        current = self._operator
+        if current is None:
+            return "operator", None
+        if current.device_name == hello.device_name:
+            return "operator", current
+        return "viewer", None
 
     # -----------------------------------------------------------------------------------------------------------
     # HTTP
@@ -609,7 +649,7 @@ class WebXRServer:
     def _admit(self, ws: ServerConnection, hello: protocol.Hello) -> _Connection:
         """Grants a role, sends ``welcome`` and the session state, and starts the connection's tasks."""
         with self._state_lock:
-            role = self._grant_role(hello)
+            role, replaced = self._grant_role(hello)
             conn = _Connection(
                 ws=ws,
                 client_id=next(self._client_ids) & protocol.UINT32_MAX,
@@ -620,6 +660,15 @@ class WebXRServer:
                 held_assets=set(hello.cached_assets),
             )
             self._connections[conn.client_id] = conn
+            if replaced is not None:
+                replaced.replaced = True
+                replaced.ordered.clear()
+                replaced.drop_state()
+                closing = asyncio.create_task(
+                    self._close(replaced.ws, protocol.CLOSE_REPLACED, f"replaced by client {conn.client_id}")
+                )
+                self._background.add(closing)
+                closing.add_done_callback(self._background.discard)
             if role == "operator":
                 self._operator = conn
             welcome = protocol.Welcome(
@@ -635,8 +684,15 @@ class WebXRServer:
         conn.tasks.append(asyncio.create_task(self._writer(conn)))
         conn.tasks.append(asyncio.create_task(self._pinger(conn)))
         logger.info(
-            "client %d (%s, device %r) connected from %s", conn.client_id, role, hello.device_name, conn.remote_address
+            "client %d (%s, device %r) connected from %s%s",
+            conn.client_id,
+            role,
+            hello.device_name,
+            conn.remote_address,
+            f", replacing client {replaced.client_id}" if replaced is not None else "",
         )
+        if replaced is not None:
+            self._announce(replaced, False)
         self._announce(conn, True)
         return conn
 
@@ -682,6 +738,8 @@ class WebXRServer:
         if isinstance(msg, protocol.Pong):
             conn.rtt = max(0.0, time.time() - msg.ping_time)
             logger.debug("client %d rtt %.1f ms", conn.client_id, 1000 * conn.rtt)
+            return
+        if conn.replaced:
             return
         is_operator = conn is self._operator
         if isinstance(msg, protocol.Input | protocol.Alignment) and not is_operator:
@@ -755,7 +813,7 @@ class WebXRServer:
 
         def apply() -> None:
             conn = self._connections.get(client_id)
-            if conn is not None:
+            if conn is not None and not conn.replaced:
                 self._push(conn, frame, isinstance(msg, protocol.State))
 
         self._submit(apply)
@@ -769,7 +827,7 @@ class WebXRServer:
 
         def apply() -> None:
             for conn in self._connections.values():
-                if role is None or conn.role == role:
+                if not conn.replaced and (role is None or conn.role == role):
                     self._push(conn, frame, isinstance(msg, protocol.State))
 
         self._submit(apply)
@@ -787,7 +845,7 @@ class WebXRServer:
         frame = _encode_text(msg)
 
         def apply() -> None:
-            if self._operator is not None:
+            if self._operator is not None and not self._operator.replaced:
                 self._operator.push(frame)
 
         self._submit(apply)
@@ -864,7 +922,8 @@ class WebXRServer:
                 self._scene = scene
                 self._state_frame = None
                 for conn in self._connections.values():
-                    self._push_scene(conn, scene)
+                    if not conn.replaced:
+                        self._push_scene(conn, scene)
 
             self._submit(apply)
 
@@ -890,8 +949,9 @@ class WebXRServer:
                 self._scene = None
                 self._state_frame = None
                 for conn in self._connections.values():
-                    conn.drop_state()
-                    conn.push(frame)
+                    if not conn.replaced:
+                        conn.drop_state()
+                        conn.push(frame)
 
             self._submit(apply)
 
@@ -925,7 +985,8 @@ class WebXRServer:
                 return  # the scene was replaced or cleared in the meantime
             self._state_frame = data
             for conn in self._connections.values():
-                conn.push_state(data)
+                if not conn.replaced:
+                    conn.push_state(data)
 
         self._submit(apply)
 
