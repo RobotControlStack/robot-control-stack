@@ -28,6 +28,7 @@ export const MENU_IDS = {
   keepLevel: "keep-level",
   frameStatus: "frame-status",
   frameWarning: "frame-warning",
+  framePersistence: "frame-persistence",
   resetOffset: "offset-reset",
   close: "close",
   exitXr: "exit-ar",
@@ -88,10 +89,18 @@ export function frameStatusText(status: FrameStatus): string {
     case "default":
       return "Robot frame: not aligned (reference space origin)";
     case "manual":
-      return "Robot frame: placed by hand";
+      return status.saving ? "Robot frame: placed by hand (saving)" : "Robot frame: placed by hand";
     case "restored":
       return "Robot frame: restored from the last session";
   }
+}
+
+/** The note that the alignment will not survive the session, or null. */
+export function persistenceNote(status: FrameStatus): string | null {
+  if (status.source === "default") {
+    return status.persistence === "unavailable" ? "Alignment will not persist (no persistent anchors)" : null;
+  }
+  return !status.persistent && !status.saving ? "Alignment will not persist" : null;
 }
 
 export type MenuEvents = {
@@ -104,7 +113,7 @@ export class Menu {
   readonly #hooks: MenuHooks;
   #alignByHand = false;
   #keepLevel = true;
-  #frame: FrameStatus = { source: "default", persistent: false, warning: null };
+  #frame: FrameStatus = { source: "default", persistent: false, saving: false, persistence: "unknown", warning: null };
   #offset: FrameOffset = ZERO_OFFSET;
   #status: readonly StatusEntry[] = [];
   #cameraWindows: MenuSection | null = null;
@@ -140,7 +149,15 @@ export class Menu {
   /** What the robot frame is (alignment section). */
   setFrameStatus(status: FrameStatus): void {
     const f = this.#frame;
-    if (f.source === status.source && f.persistent === status.persistent && f.warning === status.warning) return;
+    if (
+      f.source === status.source &&
+      f.persistent === status.persistent &&
+      f.saving === status.saving &&
+      f.persistence === status.persistence &&
+      f.warning === status.warning
+    ) {
+      return;
+    }
     this.#frame = status;
     this.#changed();
   }
@@ -240,6 +257,8 @@ export class Menu {
     }
     rows.push({ items: [button(MENU_IDS.resetOffset, "Reset offset", { enabled: !isZeroOffset(this.#offset) })] });
     rows.push(textRow(MENU_IDS.frameStatus, frameStatusText(this.#frame), "muted"));
+    const note = persistenceNote(this.#frame);
+    if (note !== null) rows.push(textRow(MENU_IDS.framePersistence, note, "warning"));
     if (this.#frame.warning !== null) rows.push(textRow(MENU_IDS.frameWarning, this.#frame.warning, "warning"));
     rows.push(heading("menu-cameras", "Camera windows"));
     const cameraRows = this.#cameraWindows?.rows() ?? [];

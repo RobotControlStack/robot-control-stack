@@ -6,6 +6,7 @@ import {
   IDENTITY_POSE_DATA,
   RCS_TO_WEBXR_QUAT,
   ZERO_VEC,
+  frameFromTransform,
   handPose,
   headPose,
   poseInRobotFrame,
@@ -141,5 +142,22 @@ describe("poses in the robot frame", () => {
     expect(headPose(IDENTITY, null, LAST)).toBe(LAST);
     expect(headPose(IDENTITY, xrPose({ position: [NaN, 0, 0] }), LAST)).toBe(LAST);
     expect(IDENTITY_POSE_DATA).toEqual({ pos: [0, 0, 0], rot: [0, 0, 0, 1] });
+  });
+});
+
+describe("frameFromTransform", () => {
+  it("inverts robotFrameTransform", () => {
+    const frames: Pose7[] = [
+      [0, 0, 0, 0, 0, 0, 1],
+      [1, -2, 0.5, 0, 0, Math.SQRT1_2, Math.SQRT1_2],
+      [0.3, 0.2, 0.1, 0.1, -0.2, 0.3, Math.sqrt(1 - 0.14)],
+    ];
+    for (const f of frames) {
+      const back = frameFromTransform(robotFrameTransform(f));
+      const sign = back[6] * f[6] + back[3] * f[3] + back[4] * f[4] + back[5] * f[5] < 0 ? -1 : 1;
+      back.forEach((v, i) => {
+        expect(v).toBeCloseTo((i < 3 ? 1 : sign) * (f[i] as number), 12);
+      });
+    }
   });
 });

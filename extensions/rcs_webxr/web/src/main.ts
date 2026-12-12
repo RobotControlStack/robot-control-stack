@@ -18,7 +18,8 @@ import { decodeTexture } from "./scene/texture-decode";
 import { PanelDom } from "./ui/panel-dom";
 import { ShellView } from "./ui/shell";
 import { AlignedRobotFrame } from "./xr/aligned-frame";
-import type { RobotFrame } from "./xr/robot-frame";
+import { AlignmentStore, serverKey } from "./xr/alignment-store";
+import { webxrAnchorApi } from "./xr/anchors-webxr";
 import { sampleFrame } from "./xr/sample";
 import { XrSessionManager } from "./xr/session";
 
@@ -29,6 +30,15 @@ async function immersiveArSupported(): Promise<boolean> {
     return await xr.isSessionSupported("immersive-ar");
   } catch {
     return false;
+  }
+}
+
+/** `window.localStorage`, or null where it is unavailable (some private modes throw on access). */
+function localStorageOrNull(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
   }
 }
 
@@ -60,7 +70,9 @@ async function main(): Promise<void> {
     },
     now: headsetNow,
   });
-  const robotFrame = new AlignedRobotFrame();
+  // the alignment (persistent anchor handle, offset, "Keep level") is remembered per server
+  const alignmentStore = new AlignmentStore(localStorageOrNull(), serverKey(params.wsUrl));
+  const robotFrame = new AlignedRobotFrame(alignmentStore);
   const app = new AppController({
     params,
     xrSupported,
@@ -107,6 +119,7 @@ async function main(): Promise<void> {
     exitXr: () => {
       void xrSession?.exit();
     },
+    store: alignmentStore,
   });
   const uiView = new XrUiView(uiController.ui, (id) => uiController.metersPerPixel(id));
   view.scene.add(uiView.group);
@@ -162,15 +175,18 @@ async function main(): Promise<void> {
     scene.connectionLost();
   });
   robotFrame.onChange((pose) => {
+    // in XR the frame loop renders (and places the robot frame) every frame anyway
     view.setRobotFrame(pose);
-    view.render();
+    view.requestRender();
   });
   xrSession = new XrSessionManager(view.renderer, {
-    onEntered: () => {
+    onEntered: (session) => {
       shell.showMessage("");
       scene.setXrMode(true);
       view.setXr(true);
       app.state.xrEntered();
+      // after xrEntered: a restored frame is sent as `alignment` within the session
+      robotFrame.sessionStarted(webxrAnchorApi(session));
     },
     onExited: () => {
       uiView.hide();
@@ -186,7 +202,7 @@ async function main(): Promise<void> {
       app.state.trackingReset();
     },
     onFrame: (time, frame, referenceSpace) => {
-      (robotFrame as RobotFrame).update(frame, referenceSpace);
+      robotFrame.update(frame, referenceSpace);
       const sample = sampleFrame(frame, referenceSpace, time);
       app.onXrFrame(sample);
       uiController.onXrFrame(sample, headsetSeconds(performance.timeOrigin, time));

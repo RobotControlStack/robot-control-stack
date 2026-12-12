@@ -14,7 +14,8 @@ Logic lives in pure modules (`src/app`, `src/net`, `src/xr`, `src/util`, `src/pr
 APIs injected: the WebSocket, timers and clocks in `Connection`, XRFrame-like plain objects in `sampleFrame`,
 XRInputSource-like objects in the gamepad mapper. `tests/unit/fakes.ts` has a fake WebSocket (the test plays
 the server), manually advanced timers and a settable clock; `tests/unit/xr/sources.ts` builds gamepads, XR
-poses and frame samples; `tests/unit/app/setup.ts` builds a complete `AppController` on the fakes.
+poses and frame samples; `tests/unit/app/setup.ts` builds a complete `AppController` on the fakes; `tests/unit/xr/anchors-fake.ts` has an
+in-memory anchor adapter (anchors, persistent handles, failures, delayed results) and localStorage.
 
 The DOM and rendering layer (`src/main.ts`, `src/ui`, `src/render`, `src/xr/session.ts`) is excluded from
 coverage and is exercised by the end-to-end tests. The scene modules (`src/scene`: builder, asset cache,
@@ -61,6 +62,12 @@ foreign-host page is served through `page.route` under the name `robot-pc.test`.
   `setConnected`, `setEmulatedPosition`, `recenter` (fires the reference-space `reset`), `setVisibility`,
   `gripOffset` (IWER's grip offset matrix, to compute expected grip poses), `aimAt(hand, position, target)`
   (points a controller's ray, which in IWER is the controller pose's -z axis, at a world point); `lookQuat`.
+- Quest options (`test.use({ questOptions: { ... } })`): `anchors: false` removes the WebXR `anchors` feature
+  from the emulated headset; `persistentAnchors: false` removes `XRSession.restorePersistentAnchor` and
+  `deletePersistentAnchor` (a private window). IWER 2.9 implements anchors and persistent handles itself,
+  stored on its own localStorage key, so persistence survives a page reload within a test. Its
+  `deletePersistentAnchor` drops the anchor from the session's `persistentAnchors` list but not from that
+  localStorage copy.
 - `ui.ts`: the in-headset UI through the `?debug=1` hook `window.rcsWebxr.ui` (`src/render/ui-debug.ts`):
   `panelInfo(page, id)` (shown, pose, size, item ids, hovered and pressed items), `itemCenter` (world point of
   an item, to aim at), `itemText`; `pointAt(quest, conn, panel, item, hand)` and `clickItem(...)` aim a

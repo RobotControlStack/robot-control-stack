@@ -3,6 +3,8 @@
 import {
   WEBXR_TO_RCS,
   positionRcsToWebxr,
+  positionWebxrToRcs,
+  quatConjugate,
   quatFromMatrix,
   quatMultiply,
   quatNormalize,
@@ -39,6 +41,13 @@ export function robotFrameTransform(frameRcs: Pose7): ThreeTransform {
     position: positionRcsToWebxr(frameRcs.slice(0, 3)),
     quaternion: quatMultiply(RCS_TO_WEBXR_QUAT, frameRcs.slice(3)),
   };
+}
+
+/** The robot frame (reference space, RCS axes) whose node has the three.js transform `t`; inverse of `robotFrameTransform`. */
+export function frameFromTransform(t: ThreeTransform): Pose7 {
+  const p = positionWebxrToRcs(t.position);
+  const q = quatNormalize(quatMultiply(quatConjugate(RCS_TO_WEBXR_QUAT), t.quaternion));
+  return [p[0], p[1], p[2], q[0], q[1], q[2], q[3]];
 }
 
 // ---------------------------------------------------------------------------------------------------------

@@ -6,6 +6,7 @@
 import { Menu } from "../menu/menu";
 import type { MenuSection } from "../menu/menu";
 import type { AlignedRobotFrame } from "../xr/aligned-frame";
+import type { AlignmentStore } from "../xr/alignment-store";
 import { FrameGrabber } from "../xr/grab";
 import type { MarkerState } from "../xr/grab";
 import type { FrameSample } from "../xr/sample";
@@ -25,6 +26,8 @@ export const MENU_PANEL = {
 export interface UiHooks {
   /** "Exit AR" in the menu */
   readonly exitXr: () => void;
+  /** where "Keep level" is remembered between sessions */
+  readonly store?: AlignmentStore | null;
 }
 
 export class UiController {
@@ -68,6 +71,13 @@ export class UiController {
     app.events.on("change", (model) => {
       this.menu.setStatus(statusEntries(model));
     });
+    const store = hooks.store ?? null;
+    if (store !== null) {
+      this.menu.setKeepLevel(store.load().keepLevel);
+      this.menu.events.on("change", () => {
+        if (store.load().keepLevel !== this.menu.keepLevel) store.update({ keepLevel: this.menu.keepLevel });
+      });
+    }
     this.menu.setFrameStatus(frame.status);
     this.menu.setOffset(frame.offset);
     frame.onOffset((offset) => {

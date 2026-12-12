@@ -8,25 +8,29 @@ import type { Input } from "../../../src/protocol/codec";
 import { MockServer } from "./mock-server";
 import type { MockConnection, MockServerOptions } from "./mock-server";
 import { Quest, installQuest } from "./quest";
+import type { QuestOptions } from "./quest";
 
 export interface Fixtures {
   /** options of the per-test mock server; override with `test.use({ serverOptions: ... })` */
   serverOptions: MockServerOptions;
   /** a mock server started for the test and closed after it */
   server: MockServer;
+  /** options of the emulated Quest; override with `test.use({ questOptions: ... })` */
+  questOptions: QuestOptions;
   /** the emulated Quest 3, installed into the page before the app loads */
   quest: Quest;
 }
 
 export const test = base.extend<Fixtures>({
   serverOptions: [{}, { option: true }],
+  questOptions: [{}, { option: true }],
   server: async ({ serverOptions }, use) => {
     const server = await MockServer.start(serverOptions);
     await use(server);
     await server.close();
   },
-  quest: async ({ page }, use) => {
-    await installQuest(page);
+  quest: async ({ page, questOptions }, use) => {
+    await installQuest(page, questOptions);
     await use(new Quest(page));
   },
 });

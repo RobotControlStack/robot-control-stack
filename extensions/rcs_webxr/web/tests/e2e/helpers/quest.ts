@@ -26,6 +26,13 @@ export const BUTTON_IDS = {
 export interface QuestOptions {
   /** initial headset position, WebXR axes; IWER's default is (0, 1.6, 0) */
   readonly headsetPosition?: V3;
+  /** offer the WebXR `anchors` feature (default true, as the Quest browser does) */
+  readonly anchors?: boolean;
+  /**
+   * offer persistent anchors (`XRSession.restorePersistentAnchor`, `XRAnchor.requestPersistentHandle`;
+   * default true). IWER implements them on its own localStorage key, so they survive a reload.
+   */
+  readonly persistentAnchors?: boolean;
 }
 
 /**
@@ -40,7 +47,10 @@ export async function installQuest(page: Page, options: QuestOptions = {}): Prom
       type: string;
     }
     interface IwerGlobal {
-      metaQuest3: { controllerConfig: { layout: Record<string, { gamepad: { buttons: (ButtonConfig | null)[] } }> } };
+      metaQuest3: {
+        supportedFeatures: string[];
+        controllerConfig: { layout: Record<string, { gamepad: { buttons: (ButtonConfig | null)[] } }> };
+      };
       XRDevice: new (config: unknown, options?: unknown) => {
         installRuntime(options?: unknown): void;
         position: { set(x: number, y: number, z: number): void };
@@ -53,9 +63,16 @@ export async function installQuest(page: Page, options: QuestOptions = {}): Prom
     const buttons = left.gamepad.buttons;
     while (buttons.length < 7) buttons.push(null);
     buttons[7] = { id: "menu", type: "binary" };
+    if (opts.anchors === false) config.supportedFeatures = config.supportedFeatures.filter((f) => f !== "anchors");
     const device = new iwer.XRDevice(config);
     if (opts.headsetPosition !== undefined) device.position.set(...opts.headsetPosition);
     device.installRuntime({ forceInstall: true });
+    if (opts.persistentAnchors === false) {
+      // a private window: anchors work, persistent ones do not
+      const g = globalThis as unknown as { XRSession: { prototype: Record<string, unknown> } };
+      delete g.XRSession.prototype.restorePersistentAnchor;
+      delete g.XRSession.prototype.deletePersistentAnchor;
+    }
     (globalThis as unknown as { __iwer: unknown }).__iwer = device;
     // IWER marks every space as emulated, so every pose has emulatedPosition = true. A Quest reports false
     // for controllers with positional tracking; the app treats emulatedPosition as "not tracked".

@@ -4,6 +4,8 @@ import { MENU_PANEL, UiController } from "../../../src/app/ui-controller";
 import { recordingText, statusEntries } from "../../../src/app/status";
 import { MENU_IDS } from "../../../src/menu/menu";
 import { AlignedRobotFrame } from "../../../src/xr/aligned-frame";
+import { AlignmentStore } from "../../../src/xr/alignment-store";
+import { MemoryStore } from "../xr/anchors-fake";
 import { findBox } from "../../../src/panel/layout";
 import { panelPoint, pixelToLocal } from "../../../src/xr/placement";
 import type { HandInit } from "../xr/sources";
@@ -168,5 +170,18 @@ describe("UiController", () => {
     step({ right: { pad: { trigger: 0 }, grip: at.grip } });
     step({ right: at });
     expect(ui.marker).toBe("idle");
+  });
+
+  it("remembers Keep level in the alignment store", () => {
+    const store = new AlignmentStore(new MemoryStore(), "pc:1");
+    store.update({ keepLevel: false });
+    const frame = new AlignedRobotFrame(store);
+    const s = setup("operator", frame);
+    const ui = new UiController(s.app, frame, { exitXr: vi.fn(), store });
+    expect(ui.menu.keepLevel).toBe(false);
+    ui.menu.handle({ type: "click", id: MENU_IDS.keepLevel });
+    expect(store.load().keepLevel).toBe(true);
+    ui.menu.setAlignByHand(true);
+    expect(store.load().keepLevel).toBe(true);
   });
 });
