@@ -14,6 +14,15 @@ def _server_threads() -> set[threading.Thread]:
     return {t for t in threading.enumerate() if t.name.startswith(("rcs_webxr", "FakeHeadset"))}
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _mesh_cache_in_tmp(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Keeps the simplified-mesh cache of every test out of the user's home directory."""
+    patch = pytest.MonkeyPatch()
+    patch.setenv("RCS_WEBXR_MESH_CACHE", str(tmp_path_factory.mktemp("mesh_cache")))
+    yield
+    patch.undo()
+
+
 @pytest.fixture(autouse=True)
 def _no_leaked_threads() -> Iterator[None]:
     """Fails a test that leaves a server or FakeHeadset thread running."""

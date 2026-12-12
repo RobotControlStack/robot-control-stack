@@ -207,7 +207,9 @@ def start_session(server: WebXRServer, data_dir: Path, *, read_frequency: int = 
             env = scene.create_env(cfg)
 
             sim = env.get_wrapper_attr("sim")
-            session.publisher = MujocoPublisher(sim.model, sim.data, server.host, visible_geoms_groups=[1, 2])
+            session.publisher = MujocoPublisher(
+                sim.model, sim.data, server.host, visible_geoms_groups=[1, 2], simplify=False  # not under test here
+            )
             # the shared server runs already (the test started it); these only matter when it does not
             config = QuestConfig(
                 mq3_addr=server.host,
