@@ -123,12 +123,38 @@ def geom_ids_by_name(model) -> dict[str, int]:
     return {mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, g): g for g in range(model.ngeom)}
 
 
+def check_simplified_mesh(corners: np.ndarray, original: np.ndarray, *, max_distance: float, name: str = "") -> None:
+    """Asserts that a simplified mesh (world triangle corners, (F, 3, 3)) still matches the original's (world
+    corners): bounding box drift below 2% of the original's extent and a sampled surface distance (both
+    directions) below ``max_distance``."""
+    from rcs_webxr.mesh_simplify import surface_error
+
+    a, b = corners.reshape(-1, 3), original.reshape(-1, 3)
+    extent = float(np.linalg.norm(b.max(axis=0) - b.min(axis=0)))
+    drift = max(np.abs(a.min(axis=0) - b.min(axis=0)).max(), np.abs(a.max(axis=0) - b.max(axis=0)).max())
+    assert drift < 0.02 * extent, (name, drift, extent)
+    faces_a = np.arange(len(a)).reshape(-1, 3)
+    faces_b = np.arange(len(b)).reshape(-1, 3)
+    distance, _ = surface_error(a, faces_a, b, faces_b, samples=500)
+    assert distance < max_distance, (name, distance)
+
+
 def check_scene_geometry(
-    model, data, manifest: SceneManifest, frame: StateFrame, assets: dict, *, atol: float = 1e-5
+    model,
+    data,
+    manifest: SceneManifest,
+    frame: StateFrame,
+    assets: dict,
+    *,
+    atol: float = 1e-5,
+    simplified_tolerance: float | None = None,
 ) -> int:
     """Asserts that every exported geom sits where MuJoCo has it and has MuJoCo's shape; returns the count.
 
-    Exported geoms are matched to MuJoCo geoms in order (the exporter keeps the model's geom order).
+    Exported geoms are matched to MuJoCo geoms in order (the exporter keeps the model's geom order). Mesh corners
+    are compared one to one, except for meshes whose triangle count differs from MuJoCo's when
+    ``simplified_tolerance`` is given: those are compared with :func:`check_simplified_mesh` (bounding box and
+    sampled surface distance below ``simplified_tolerance`` metres).
     """
     rng = np.random.default_rng(0)
     exported = iter(manifest.geoms)
@@ -147,7 +173,11 @@ def check_scene_geometry(
         np.testing.assert_allclose(rot, data.geom_xmat[g].reshape(3, 3), atol=atol, err_msg=geom.name)
         if geom.type == "mesh":
             corners = mesh_world_corners(assets[geom.mesh], pos, rot)
-            np.testing.assert_allclose(corners, mujoco_mesh_world_corners(model, data, g), atol=atol, err_msg=geom.name)
+            original = mujoco_mesh_world_corners(model, data, g)
+            if simplified_tolerance is not None and corners.shape != original.shape:
+                check_simplified_mesh(corners, original, max_distance=simplified_tolerance, name=geom.name)
+            else:
+                np.testing.assert_allclose(corners, original, atol=atol, err_msg=geom.name)
         elif geom.type == "plane":
             check_plane(model, data, g, geom, pos, rot)
         else:
