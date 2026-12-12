@@ -186,11 +186,48 @@ describe("AppController input", () => {
     app.state.trackingReset();
     expect(trigger()).toBe(0);
     app.acknowledgeReset("frame_ok");
+    // teleop resumes with the triggers released: one input with 0 first, then the real value
+    expect(trigger()).toBe(0);
     expect(trigger()).toBe(0.75);
     app.state.trackingReset();
     app.acknowledgeReset("realign");
     expect(trigger()).toBe(0);
-    expect(s.messagesOf("input").map((m) => m.right.index_trigger)).toEqual([0.75, 0, 0, 0.75, 0]);
+    expect(s.messagesOf("input").map((m) => m.right.index_trigger)).toEqual([0.75, 0, 0, 0, 0.75, 0]);
+  });
+
+  it("sends the face buttons as released while the menu is open and a held button stays released after", () => {
+    const { app, connect } = setup();
+    connect();
+    app.state.xrEntered();
+    const send = (right: { primary?: boolean; secondary?: boolean }, left: { primary?: boolean } = {}) =>
+      app.onXrFrame(frameSample({ right: { pad: { trigger: 0.75, ...right } }, left: { pad: left } }));
+    expect(send({ primary: true })?.buttons).toEqual({ A: true, B: false, X: false, Y: false });
+    app.state.openMenu();
+    expect(send({ primary: true, secondary: true }, { primary: true })?.buttons).toEqual({ A: false, B: false, X: false, Y: false });
+    // X released inside the menu: free again after it
+    expect(send({ primary: true, secondary: true })?.buttons).toEqual({ A: false, B: false, X: false, Y: false });
+    app.state.closeMenu();
+    const first = send({ primary: true, secondary: false });
+    expect(first?.buttons).toEqual({ A: false, B: false, X: false, Y: false });
+    expect(first?.right.index_trigger).toBe(0);
+    expect(send({ primary: true }, { primary: true })?.buttons).toEqual({ A: false, B: false, X: true, Y: false });
+    // A is let go and pressed again: now it is a real press
+    expect(send({})?.buttons.A).toBe(false);
+    expect(send({ primary: true })?.buttons.A).toBe(true);
+  });
+
+  it("keeps the trigger release pending until an input was actually sent", () => {
+    const { app, connect } = setup();
+    const s = connect();
+    app.state.xrEntered();
+    app.state.openMenu();
+    app.onXrFrame(frameSample({ right: RIGHT }));
+    app.state.closeMenu();
+    s.bufferedAmount = MAX_BUFFERED_BYTES + 1;
+    expect(app.onXrFrame(frameSample({ right: RIGHT }))).toBeNull();
+    s.bufferedAmount = 0;
+    expect(app.onXrFrame(frameSample({ right: RIGHT }))?.right.index_trigger).toBe(0);
+    expect(app.onXrFrame(frameSample({ right: RIGHT }))?.right.index_trigger).toBe(0.75);
   });
 
   it("restarts seq at 0 on a new connection and replays the session first", () => {

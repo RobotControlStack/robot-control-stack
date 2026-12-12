@@ -95,6 +95,66 @@ test.describe("menu window in the headset", () => {
   });
 });
 
+test.describe("teleop input while the menu is open", () => {
+  test("sends triggers and face buttons released while open and resumes with the triggers released", async ({
+    page,
+    server,
+    quest,
+  }) => {
+    const conn = await openApp(page, server, DEBUG);
+    await enterXr(page, conn);
+    await quest.setButton("right", 0, 0.9);
+    await quest.setButton("left", 0, 0.7);
+    await quest.setButton("left", 1, 0.4);
+    let msg = await settledInput(conn);
+    expect([msg.left.index_trigger, msg.right.index_trigger]).toEqual([expect.closeTo(0.7, 6), expect.closeTo(0.9, 6)]);
+
+    await quest.setButton("left", 7, 1);
+    const opened = await conn.waitForSession("menu_opened");
+    const openedAt = conn.received.indexOf(opened);
+    // pressing face buttons while the menu is open sends nothing
+    for (const [hand, index] of [
+      ["right", 4],
+      ["right", 5],
+      ["left", 4],
+      ["left", 5],
+    ] as const) {
+      await quest.setButton(hand, index, 1);
+    }
+    msg = await settledInput(conn);
+    expect(msg.buttons).toEqual({ A: false, B: false, X: false, Y: false });
+    expect([msg.left.index_trigger, msg.right.index_trigger]).toEqual([0, 0]);
+    // grip triggers are not held
+    expect(msg.left.hand_trigger).toBeCloseTo(0.4, 6);
+    for (const hand of ["right", "left"] as const) for (const index of [4, 5]) await quest.setButton(hand, index, 0);
+    await quest.setButton("right", 4, 1);
+    await settledInput(conn);
+
+    await quest.setButton("left", 7, 0);
+    const closed = conn.nextSession("menu_closed");
+    await quest.setButton("left", 7, 1);
+    const closedAt = conn.received.indexOf(await closed);
+    msg = await settledInput(conn);
+    expect(msg.right.index_trigger).toBeCloseTo(0.9, 6);
+    // A, held since the menu was open, stays released until it is let go
+    expect(msg.buttons.A).toBe(false);
+    const whileOpen = conn.received.slice(openedAt, closedAt).filter((m) => m.type === "input");
+    expect(whileOpen.length).toBeGreaterThan(3);
+    for (const m of whileOpen) {
+      expect(m.buttons).toEqual({ A: false, B: false, X: false, Y: false });
+      expect([m.left.index_trigger, m.right.index_trigger]).toEqual([0, 0]);
+    }
+    // the first input after the menu closed still has the index triggers released
+    const firstAfter = conn.received.slice(closedAt).find((m) => m.type === "input");
+    expect(firstAfter?.type === "input" && firstAfter.right.index_trigger).toBe(0);
+
+    await quest.setButton("right", 4, 0);
+    await settledInput(conn);
+    await quest.setButton("right", 4, 1);
+    expect((await settledInput(conn)).buttons.A).toBe(true);
+  });
+});
+
 test.describe("menu window on the desktop page", () => {
   test("is shown as HTML with the same content and actions", async ({ page, server }) => {
     const conn = await openApp(page, server);

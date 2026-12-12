@@ -9,6 +9,7 @@ import { Emitter } from "../util/emitter";
 import { GamepadMapper } from "../xr/gamepad";
 import type { ControlsState } from "../xr/gamepad";
 import { InputBuilder } from "../xr/input-builder";
+import { InputGate } from "../xr/input-gate";
 import type { RobotFrame } from "../xr/robot-frame";
 import type { FrameSample } from "../xr/sample";
 import { AppState } from "./app-state";
@@ -49,6 +50,7 @@ export class AppController {
   readonly robotFrame: RobotFrame;
   readonly gamepads = new GamepadMapper();
   readonly #inputs = new InputBuilder();
+  readonly #gate = new InputGate();
   readonly #now: Clock;
   readonly #timeOrigin: number;
   #inputsSent = 0;
@@ -115,6 +117,7 @@ export class AppController {
     this.state.events.on("change", (snapshot) => {
       if (snapshot.xr === "none") {
         this.gamepads.reset();
+        this.#gate.reset();
         this.#rateWindow = null;
         this.#update({ ...snapshot, inputRate: null });
         return;
@@ -153,8 +156,9 @@ export class AppController {
 
   /**
    * One XR frame: reads the gamepads (the menu button acts locally) and, while in a session as operator,
-   * sends one `input` with the poses in the robot frame. Index triggers read 0 while the menu is open or a
-   * tracking reset is pending. Returns the message sent, or null.
+   * sends one `input` with the poses in the robot frame. While the menu is open or a tracking reset is
+   * pending, index triggers read 0 and the face buttons read released; afterwards the first input still has
+   * the triggers released (xr/input-gate.ts). Returns the message sent, or null.
    */
   onXrFrame(sample: FrameSample): Input | null {
     const controls: ControlsState = this.gamepads.update(sample.sources);
@@ -163,12 +167,14 @@ export class AppController {
       this.#inputsSkipped += 1;
       return null;
     }
-    const msg = this.#inputs.build(sample, controls, {
+    const hold = this.state.holdTriggers;
+    const msg = this.#inputs.build(sample, this.#gate.apply(controls, hold), {
       frameRcs: this.robotFrame.pose,
-      holdTriggers: this.state.holdTriggers,
+      holdTriggers: hold,
       timestamp: headsetSeconds(this.#timeOrigin, sample.time),
     });
     if (!this.#send(() => this.connection.send(msg))) return null;
+    this.#gate.commit();
     this.#inputs.advance();
     this.#inputsSent += 1;
     this.#countRate(sample.time);
