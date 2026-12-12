@@ -72,7 +72,8 @@ async function expectReleasedOnceThenPulled(backend: Backend, value = 1): Promis
 
 /** Polls get_controller_data() until the device holds for `reason`; the right index trigger then reads 0. */
 async function expectHeld(backend: Backend, reason: string): Promise<void> {
-  const reading = await backend.waitController((r) => r.hold === reason, 10_000, `hold "${reason}"`);
+  // data: after a reconnect the hold (replayed session events) can come before the first input
+  const reading = await backend.waitController((r) => r.hold === reason && r.data !== null, 10_000, `hold "${reason}" with data`);
   expect(reading.data, `data while holding (${reason})`).not.toBeNull();
   expect(reading.data?.right.index_trigger).toBe(0);
   expect(reading.data?.left.index_trigger).toBe(0);
