@@ -12,6 +12,7 @@ import { InputBuilder } from "../xr/input-builder";
 import { InputGate } from "../xr/input-gate";
 import type { RobotFrame } from "../xr/robot-frame";
 import type { FrameSample } from "../xr/sample";
+import { AlignmentThrottle } from "./alignment-throttle";
 import { AppState } from "./app-state";
 import type { ResetAnswer, SessionChange } from "./app-state";
 import { closeText } from "./model";
@@ -60,6 +61,7 @@ export class AppController {
   #model: ShellModel;
   /** the last alignment of this session, replayed to a new connection */
   #lastAlignment: AlignmentEvent | null = null;
+  readonly #alignmentThrottle = new AlignmentThrottle();
 
   constructor(options: AppControllerOptions) {
     this.connection = options.connection;
@@ -121,6 +123,7 @@ export class AppController {
     this.state.events.on("change", (snapshot) => {
       if (snapshot.xr === "none") {
         this.#lastAlignment = null;
+        this.#alignmentThrottle.reset();
         this.gamepads.reset();
         this.#gate.reset();
         this.#rateWindow = null;
@@ -167,7 +170,10 @@ export class AppController {
    */
   onXrFrame(sample: FrameSample): Input | null {
     const controls: ControlsState = this.gamepads.update(sample.sources);
-    if (!this.state.inXr || !this.isOperator) return null;
+    if (!this.state.inXr) return null;
+    const waiting = this.#alignmentThrottle.poll(this.#now());
+    if (waiting !== null) this.#sendAlignment(waiting);
+    if (!this.isOperator) return null;
     if (this.connection.bufferedAmount > MAX_BUFFERED_BYTES) {
       this.#inputsSkipped += 1;
       return null;
@@ -189,12 +195,14 @@ export class AppController {
   /**
    * Tells the server that the robot frame was set or changed (protocol/README.md section 8.4). Only in an XR
    * session (the pose is relative to its reference space); remembered and replayed to a new connection.
-   * Returns whether it was sent.
+   * Offset changes while a stepper is held are rate limited to 10 per second (the rest is sent from
+   * `onXrFrame`); the final one always goes out. Returns whether it was sent now.
    */
   sendAlignment(event: AlignmentEvent): boolean {
     if (!this.state.inXr) return false;
     this.#lastAlignment = event;
-    return this.#sendAlignment(event);
+    const now = this.#alignmentThrottle.offer(event, this.#now());
+    return now !== null && this.#sendAlignment(now);
   }
 
   #sendAlignment(event: AlignmentEvent): boolean {

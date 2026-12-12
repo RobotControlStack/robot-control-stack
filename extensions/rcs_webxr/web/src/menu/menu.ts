@@ -4,7 +4,8 @@
 //
 // Sections:
 // - Alignment: "Align by hand" (grab the frame marker; only while the menu is open), "Keep level" (the
-//   frame's z axis stays up), what the frame is and any warning about it
+//   frame's z axis stays up), six offset steppers (x, y, z in mm; rot x, y, z in degrees; -10, -1, +1, +10,
+//   repeating while held) and "Reset offset", what the frame is and any warning about it
 // - Camera windows: rows supplied by a registered `MenuSection` (show/hide per window, "Arrange windows",
 //   convergence); a placeholder line until one is registered
 // - Status: connection, round-trip time, input rate, recording state, mode
@@ -12,7 +13,9 @@
 
 import type { StatusEntry } from "../app/status";
 import type { FrameStatus } from "../xr/aligned-frame";
-import { button, heading, labelRow, textRow, toggle } from "../panel/layout";
+import { OFFSET_AXES, ZERO_OFFSET, isZeroOffset, offsetText, sameOffset } from "../xr/offset";
+import type { FrameOffset, OffsetAxis } from "../xr/offset";
+import { button, heading, labelRow, parseStep, stepperRow, textRow, toggle } from "../panel/layout";
 import type { PanelRow, PanelSpec } from "../panel/layout";
 import type { PointerEvent } from "../panel/pointer";
 import { Emitter } from "../util/emitter";
@@ -25,6 +28,7 @@ export const MENU_IDS = {
   keepLevel: "keep-level",
   frameStatus: "frame-status",
   frameWarning: "frame-warning",
+  resetOffset: "offset-reset",
   close: "close",
   exitXr: "exit-ar",
 } as const;
@@ -47,6 +51,35 @@ export interface MenuHooks {
   readonly close: () => void;
   /** "Exit AR" was clicked */
   readonly exitXr: () => void;
+  /** an offset stepper was pressed or repeats: `delta` mm or degrees on `axis` */
+  readonly stepOffset: (axis: OffsetAxis, delta: number) => void;
+  /** an offset stepper was released */
+  readonly offsetDone: () => void;
+  /** "Reset offset" was clicked */
+  readonly resetOffset: () => void;
+}
+
+const OFFSET_LABELS: Readonly<Record<OffsetAxis, string>> = {
+  x: "x",
+  y: "y",
+  z: "z",
+  rx: "rot x",
+  ry: "rot y",
+  rz: "rot z",
+};
+
+/** Item id prefix of the stepper of `axis`. */
+export function offsetStepperId(axis: OffsetAxis): string {
+  return `offset-${axis}`;
+}
+
+/** The axis and step of an offset stepper button id, or null. */
+export function parseOffsetStep(id: string): { axis: OffsetAxis; step: number } | null {
+  for (const axis of OFFSET_AXES) {
+    const step = parseStep(id, offsetStepperId(axis));
+    if (step !== null) return { axis, step };
+  }
+  return null;
 }
 
 /** One line about the robot frame for the menu. */
@@ -72,6 +105,7 @@ export class Menu {
   #alignByHand = false;
   #keepLevel = true;
   #frame: FrameStatus = { source: "default", persistent: false, warning: null };
+  #offset: FrameOffset = ZERO_OFFSET;
   #status: readonly StatusEntry[] = [];
   #cameraWindows: MenuSection | null = null;
   #unsubscribeCamera: (() => void) | null = null;
@@ -111,6 +145,13 @@ export class Menu {
     this.#changed();
   }
 
+  /** The offset shown by the steppers. */
+  setOffset(offset: FrameOffset): void {
+    if (sameOffset(offset, this.#offset)) return;
+    this.#offset = offset;
+    this.#changed();
+  }
+
   /** The values of the status section. */
   setStatus(entries: readonly StatusEntry[]): void {
     if (sameEntries(entries, this.#status)) return;
@@ -145,6 +186,12 @@ export class Menu {
   /** A pointer event on one of the panel's items. */
   handle(event: PointerEvent): void {
     if (this.#cameraWindows?.handle(event) === true) return;
+    const step = parseOffsetStep(event.id);
+    if (step !== null) {
+      if (event.type === "press" || event.type === "repeat") this.#hooks.stepOffset(step.axis, step.step);
+      else this.#hooks.offsetDone();
+      return;
+    }
     if (event.type !== "click") return;
     switch (event.id) {
       case MENU_IDS.alignByHand:
@@ -152,6 +199,9 @@ export class Menu {
         break;
       case MENU_IDS.keepLevel:
         this.setKeepLevel(!this.#keepLevel);
+        break;
+      case MENU_IDS.resetOffset:
+        this.#hooks.resetOffset();
         break;
       case MENU_IDS.close:
         this.#hooks.close();
@@ -185,6 +235,10 @@ export class Menu {
     if (this.#alignByHand) {
       rows.push(textRow("align-hint", "Point at or reach the axis marker, hold the trigger, move, release", "accent"));
     }
+    for (const axis of OFFSET_AXES) {
+      rows.push(stepperRow(offsetStepperId(axis), OFFSET_LABELS[axis], offsetText(axis, this.#offset[axis])));
+    }
+    rows.push({ items: [button(MENU_IDS.resetOffset, "Reset offset", { enabled: !isZeroOffset(this.#offset) })] });
     rows.push(textRow(MENU_IDS.frameStatus, frameStatusText(this.#frame), "muted"));
     if (this.#frame.warning !== null) rows.push(textRow(MENU_IDS.frameWarning, this.#frame.warning, "warning"));
     rows.push(heading("menu-cameras", "Camera windows"));

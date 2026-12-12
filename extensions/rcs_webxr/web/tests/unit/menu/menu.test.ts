@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { MENU_IDS, MENU_WIDTH_PX, Menu, frameStatusText } from "../../../src/menu/menu";
+import { MENU_IDS, MENU_WIDTH_PX, Menu, frameStatusText, parseOffsetStep } from "../../../src/menu/menu";
 import type { MenuSection } from "../../../src/menu/menu";
 import { button, layoutPanel, textRow } from "../../../src/panel/layout";
 import type { PanelRow } from "../../../src/panel/layout";
@@ -16,7 +16,7 @@ function item(menu: Menu, id: string) {
 }
 
 function setup() {
-  const hooks = { close: vi.fn(), exitXr: vi.fn() };
+  const hooks = { close: vi.fn(), exitXr: vi.fn(), stepOffset: vi.fn(), offsetDone: vi.fn(), resetOffset: vi.fn() };
   const menu = new Menu(hooks);
   const changes: number[] = [];
   menu.events.on("change", () => changes.push(changes.length));
@@ -54,6 +54,10 @@ describe("Menu", () => {
       "menu-alignment",
       MENU_IDS.alignByHand,
       MENU_IDS.keepLevel,
+      ...["x", "y", "z", "rx", "ry", "rz"].flatMap((a) =>
+        ["label", "m10", "m1", "value", "p1", "p10"].map((suffix) => `offset-${a}-${suffix}`),
+      ),
+      MENU_IDS.resetOffset,
       MENU_IDS.frameStatus,
       "menu-cameras",
       "camera-none",
@@ -119,6 +123,31 @@ describe("Menu", () => {
     expect(item(menu, MENU_IDS.frameWarning)).toMatchObject({ text: "anchor lost", tone: "warning" });
     expect(frameStatusText({ source: "restored", persistent: true, warning: null })).toMatch(/restored/);
     expect(frameStatusText({ source: "default", persistent: false, warning: null })).toMatch(/not aligned/);
+  });
+
+  it("shows the offset and maps stepper presses, repeats and releases to the hooks", () => {
+    const { menu, hooks } = setup();
+    expect(item(menu, "offset-x-value")?.text).toBe("0 mm");
+    expect(item(menu, "offset-rz-label")?.text).toBe("rot z");
+    expect(item(menu, MENU_IDS.resetOffset)?.enabled).toBe(false);
+    menu.setOffset({ x: 12, y: 0, z: -3, rx: 0, ry: 0, rz: -45 });
+    expect(item(menu, "offset-x-value")?.text).toBe("+12 mm");
+    expect(item(menu, "offset-z-value")?.text).toBe("-3 mm");
+    expect(item(menu, "offset-rz-value")?.text).toBe("-45°");
+    expect(item(menu, MENU_IDS.resetOffset)?.enabled).toBe(true);
+    menu.handle({ type: "press", id: "offset-x-p1" });
+    menu.handle({ type: "repeat", id: "offset-ry-m10" });
+    menu.handle({ type: "release", id: "offset-ry-m10" });
+    menu.handle({ type: "click", id: MENU_IDS.resetOffset });
+    expect(hooks.stepOffset.mock.calls).toEqual([
+      ["x", 1],
+      ["ry", -10],
+    ]);
+    expect(hooks.offsetDone).toHaveBeenCalledTimes(1);
+    expect(hooks.resetOffset).toHaveBeenCalledTimes(1);
+    expect(parseOffsetStep("offset-z-m1")).toEqual({ axis: "z", step: -1 });
+    expect(parseOffsetStep("offset-z-value")).toBeNull();
+    expect(parseOffsetStep("close")).toBeNull();
   });
 
   it("calls the hooks for Close and Exit AR and ignores unknown ids", () => {

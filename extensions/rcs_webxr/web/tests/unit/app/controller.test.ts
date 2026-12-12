@@ -278,7 +278,7 @@ describe("AppController input", () => {
 });
 
 describe("AppController alignment", () => {
-  const EVENT = { method: "manual" as const, pose: [1, 2, 3, 0, 0, 0, 1] as const, persistent: true };
+  const EVENT = { method: "manual" as const, pose: [1, 2, 3, 0, 0, 0, 1] as const, persistent: true, final: true };
 
   it("sends alignment only in a session as operator and replays the last one to a new connection", () => {
     const { app, connect, clock, timers } = setup();
@@ -312,5 +312,29 @@ describe("AppController alignment", () => {
     app.state.xrEntered();
     expect(app.sendAlignment(EVENT)).toBe(false);
     expect(s.messagesOf("alignment")).toEqual([]);
+  });
+
+  it("rate-limits offset alignments to 10 per second and always sends the final one", () => {
+    const { app, connect, clock } = setup();
+    const s = connect();
+    app.state.xrEntered();
+    const offset = (x: number, final = false) => ({ method: "offset" as const, pose: [x, 0, 0, 0, 0, 0, 1] as const, persistent: false, final });
+    clock.t = 100;
+    expect(app.sendAlignment(offset(1))).toBe(true);
+    clock.t = 100.03;
+    expect(app.sendAlignment(offset(2))).toBe(false);
+    clock.t = 100.06;
+    expect(app.sendAlignment(offset(3))).toBe(false);
+    app.onXrFrame(frameSample({}));
+    expect(s.messagesOf("alignment")).toHaveLength(1);
+    clock.t = 100.1;
+    app.onXrFrame(frameSample({}));
+    expect(s.messagesOf("alignment").map((m) => m.alignment.robot_pose.pos[0])).toEqual([1, 3]);
+    clock.t = 100.12;
+    expect(app.sendAlignment(offset(4, true))).toBe(true);
+    expect(s.messagesOf("alignment").map((m) => m.alignment.robot_pose.pos[0])).toEqual([1, 3, 4]);
+    clock.t = 101;
+    app.onXrFrame(frameSample({}));
+    expect(s.messagesOf("alignment")).toHaveLength(3);
   });
 });

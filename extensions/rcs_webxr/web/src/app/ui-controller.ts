@@ -44,6 +44,15 @@ export class UiController {
         app.state.closeMenu();
       },
       exitXr: hooks.exitXr,
+      stepOffset: (axis, delta) => {
+        frame.stepOffset(axis, delta);
+      },
+      offsetDone: () => {
+        frame.offsetDone();
+      },
+      resetOffset: () => {
+        frame.resetOffset();
+      },
     });
     const menu = this.menu;
     const menuPanel: UiPanel = {
@@ -60,6 +69,10 @@ export class UiController {
       this.menu.setStatus(statusEntries(model));
     });
     this.menu.setFrameStatus(frame.status);
+    this.menu.setOffset(frame.offset);
+    frame.onOffset((offset) => {
+      this.menu.setOffset(offset);
+    });
     frame.onStatus((status) => {
       this.menu.setFrameStatus(status);
     });
