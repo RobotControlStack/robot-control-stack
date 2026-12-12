@@ -82,6 +82,11 @@ export class MockConnection {
     this.socket.send(data);
   }
 
+  /** Sends one binary frame as it is (e.g. a pre-encoded `asset` or `state` frame from a fixture). */
+  sendBinary(data: Uint8Array): void {
+    this.socket.send(data, { binary: true });
+  }
+
   /** Closes the connection from the server side. */
   closeWith(code: number, reason = ""): void {
     this.socket.close(code, reason);

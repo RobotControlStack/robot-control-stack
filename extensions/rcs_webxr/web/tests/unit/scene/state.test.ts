@@ -59,7 +59,9 @@ describe("StateBuffer", () => {
     const newest = stateFrame(m, { 1: [0, 0, 2, 0, 0, 0, 1] }, 2);
     buffer.push(newest, 1);
     expect(buffer.latest).toBe(newest);
+    expect(buffer.appliedSeq).toBeNull();
     expect(buffer.apply(7, bodies)).toBe(true);
+    expect(buffer.appliedSeq).toBe(2);
     expect(bodies[1]?.position.z).toBe(2);
     expect(buffer.apply(7, bodies)).toBe(false);
     buffer.sceneChanged();

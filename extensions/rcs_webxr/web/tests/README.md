@@ -17,7 +17,10 @@ the server), manually advanced timers and a settable clock; `tests/unit/xr/sourc
 poses and frame samples; `tests/unit/app/setup.ts` builds a complete `AppController` on the fakes.
 
 The DOM and rendering layer (`src/main.ts`, `src/ui`, `src/render`, `src/xr/session.ts`) is excluded from
-coverage and is exercised by the end-to-end tests.
+coverage and is exercised by the end-to-end tests. The scene modules (`src/scene`: builder, asset cache,
+transfer, state frames, camera framing) are pure and unit tested in Node: three.js builds geometry and
+materials without WebGL, texture decoding is injected (`tests/unit/scene/scene-fixtures.ts` has hand-written
+scenes and fake images).
 
 ## End-to-end tests
 
@@ -57,6 +60,36 @@ foreign-host page is served through `page.route` under the name `robot-pc.test`.
   `local-floor` space), `setButton(hand, index, value)` by xr-standard index, `setThumbstick`,
   `setConnected`, `setEmulatedPosition`, `recenter` (fires the reference-space `reset`), `setVisibility`,
   `gripOffset` (IWER's grip offset matrix, to compute expected grip poses).
+
+- `mock-server.ts` also has `conn.sendBinary(bytes)` to send a pre-encoded binary frame unchanged.
+- `scene.ts`: scene fixtures and the page's scene diagnostics. `smallScene()` / `fr3Scene()` load a fixture
+  (frames, manifest, state frames, `expected`); `sendScene(conn, fixture, { sceneId, skip, extraAssets, end })`
+  replays the transfer (optionally under another scene id, without the assets the browser announced, or with
+  a missing asset); `sendState(conn, frame, { sceneId, seq })` and `shiftedState(...)` send state frames.
+  `sceneInfo(page)`, `waitForScene(page, predicate)`, `geomPose(page, index)` and `renderNow(page)` read the
+  debug hook; `poseError` compares a drawn pose with MuJoCo's.
+
+### Scene fixtures and the debug hook
+
+The scene tests replay real exporter output. `tests/fixtures/generate_scene_fixtures.py` builds a model, exports
+it with `rcs_webxr.scene.export_scene`, encodes the transfer and two state frames with `rcs_webxr.protocol`,
+and writes `expected.json` with MuJoCo's own world pose (`geom_xpos`/`geom_xmat`) of the checked geoms at
+`qpos0` and with all hinge and slide joints moved. Python is the ground truth for where each geom is drawn.
+
+- `tests/fixtures/small/` (committed): a small MJCF with one geom of every type, a textured mesh and three
+  lights. Regenerate after exporter changes with the repository's virtualenv:
+  `.venv/bin/python extensions/rcs_webxr/web/tests/fixtures/generate_scene_fixtures.py small`.
+- `tests/fixtures/generated/fr3-duo/` (ignored, about 38 MB): the FR3 duo scene of the teleop example
+  (`EmptyWorldFR3Duo`, geom groups 1 and 2). The Playwright global setup (`tests/e2e/global-setup.ts`)
+  generates it once, in one process, and again when the generator changes. It uses `$RCS_WEBXR_PYTHON`, else
+  `.venv/bin/python` of the repository, else `python3`, whichever imports `mujoco`, `rcs.envs.configs` and
+  `rcs_webxr.scene`. Without such a Python it writes the reason to `generated/fr3-duo.unavailable`, and the
+  FR3 test is skipped with that message.
+
+With `?debug=1` the page exposes `window.rcsWebxr.scene` (`src/render/debug.ts`): `info()` (scene status,
+counts, applied state `seq`, cached asset ids, `renderer.info` memory and render counters, robot-frame pose,
+camera), `geomPose(i)` / `bodyPose(i)` (pose relative to the scene root, i.e. MuJoCo's world frame, and in
+three.js world coordinates) and `renderNow()`. Without the parameter nothing is exposed.
 
 ### IWER details the helpers handle
 

@@ -6,6 +6,8 @@ const baseURL = `http://localhost:${String(port)}`;
 
 export default defineConfig({
   testDir: "tests/e2e",
+  // generates the FR3 scene fixture (not committed) with the Python exporter, see tests/README.md
+  globalSetup: "./tests/e2e/global-setup.ts",
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   // each test starts its own mock WebSocket server on a free port, so tests run in parallel

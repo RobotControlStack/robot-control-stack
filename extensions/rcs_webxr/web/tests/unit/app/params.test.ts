@@ -12,6 +12,7 @@ describe("parseParams", () => {
       wsUrl: "wss://10.0.0.2:8443/ws",
       wsWarning: null,
       showFloorInXr: false,
+      debug: false,
     });
   });
 
@@ -67,6 +68,11 @@ describe("parseParams", () => {
     expect(wsOverrideAllowed(new URL("ws://robot-pc:9000/ws"), page)).toBe(true);
     expect(wsOverrideAllowed(new URL("ws://robot-pc.evil:8443/ws"), page)).toBe(false);
     expect(wsOverrideAllowed(new URL("ws://ROBOT-PC/ws"), page)).toBe(true);
+  });
+
+  it("reads the debug flag", () => {
+    expect(parseParams({ ...HTTPS, search: "?debug=1" }).debug).toBe(true);
+    expect(parseParams({ ...HTTPS, search: "?debug=no" }).debug).toBe(false);
   });
 
   it("reads the AR floor flag", () => {

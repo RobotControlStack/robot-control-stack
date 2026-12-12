@@ -59,6 +59,7 @@ export class View {
   readonly stats: HTMLElement;
   readonly #container: HTMLElement;
   #renderRequested = false;
+  #renders = 0;
   /** called right before every render, e.g. to apply the newest body poses */
   beforeRender: (() => void) | null = null;
 
@@ -144,6 +145,12 @@ export class View {
   render(): void {
     this.beforeRender?.();
     this.renderer.render(this.scene, this.camera);
+    this.#renders += 1;
+  }
+
+  /** Number of renders so far (diagnostics). */
+  get renders(): number {
+    return this.#renders;
   }
 
   /** Renders once on the next animation frame (outside XR; in XR every frame is rendered anyway). */

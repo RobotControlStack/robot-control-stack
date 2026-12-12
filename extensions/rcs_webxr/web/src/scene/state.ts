@@ -38,6 +38,11 @@ export class StateBuffer {
     return this.#latest;
   }
 
+  /** `seq` of the frame last written into the bodies, or null. */
+  get appliedSeq(): number | null {
+    return this.#applied?.seq ?? null;
+  }
+
   /** Frames accepted / ignored so far. */
   get received(): number {
     return this.#received;

@@ -25,6 +25,8 @@ export interface PageParams {
    * floor shows through passthrough and a drawn one would cover it, and drawn in the desktop viewer.
    */
   readonly showFloorInXr: boolean;
+  /** `?debug=1` exposes scene internals on `window.rcsWebxr.scene` for the end-to-end tests */
+  readonly debug: boolean;
 }
 
 const TRUE_VALUES: ReadonlySet<string> = new Set(["1", "true", "yes", "on", "show"]);
@@ -95,5 +97,6 @@ export function parseParams(location: LocationLike): PageParams {
     wsUrl: ws.url,
     wsWarning: ws.warning,
     showFloorInXr: flag(query.get("ar_floor")),
+    debug: flag(query.get("debug")),
   };
 }

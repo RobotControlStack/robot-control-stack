@@ -7,6 +7,7 @@ import { AppController } from "./app/controller";
 import { parseParams } from "./app/params";
 import { headsetNow } from "./net/clock";
 import { Connection } from "./net/connection";
+import { createSceneDebug } from "./render/debug";
 import { View } from "./render/view";
 import { AssetCache } from "./scene/asset-cache";
 import { SceneController, sceneStatusText, statsText } from "./scene/controller";
@@ -172,7 +173,14 @@ async function main(): Promise<void> {
   });
 
   // small hook for debugging in the browser console and for the end-to-end tests
-  Object.assign(window, { rcsWebxr: { app, acknowledgeReset: app.acknowledgeReset.bind(app) } });
+  Object.assign(window, {
+    rcsWebxr: {
+      app,
+      acknowledgeReset: app.acknowledgeReset.bind(app),
+      // scene internals for the end-to-end tests, only with ?debug=1
+      ...(params.debug ? { scene: createSceneDebug(view, scene) } : {}),
+    },
+  });
   window.addEventListener("pagehide", () => {
     connection.stop();
   });
