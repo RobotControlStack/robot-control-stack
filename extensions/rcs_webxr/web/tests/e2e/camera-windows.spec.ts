@@ -405,5 +405,71 @@ test.describe("camera windows", () => {
     await expect(page.getByTestId("status-line-video")).toHaveText("Video: ok · 1 window");
     await expectColors(page, "wrist", QUADRANT_POINTS, QUADRANT_COLORS);
   });
+
+  test("a window added later is renegotiated while the first keeps playing, and one can be removed", async ({ page, server }) => {
+    const conn = await openApp(page, server, { debug: "1" });
+    sender = await CameraSender.open(page.context());
+    const peer = await sender.connect(conn, [WRIST]);
+    const before = await waitForFrames(page, "wrist");
+    const head: SenderWindow = { ...HEAD, placement: facing([-0.2, 0.6, 0.3], 0.4) };
+    await peer.add([head]);
+    expect(conn.of("rtc_offer")).toHaveLength(0);
+    expect(conn.of("rtc_answer")).toHaveLength(2);
+    await waitForFrames(page, "head");
+    const info = await cameraInfo(page);
+    expect(info.windows.map((w) => [w.name, w.trackId])).toEqual([
+      ["wrist", "0"],
+      ["head", "1"],
+    ]);
+    // the first window kept its track and player: its frame count never restarted
+    expect(info.windows[0]?.frames).toBeGreaterThan(before.frames);
+    expect(info.videoElements).toBe(2);
+    await expectColors(page, "wrist", QUADRANT_POINTS, QUADRANT_COLORS);
+    await expectColors(page, "head", CENTRE_POINTS, [COLORS.red, COLORS.red, COLORS.red]);
+    // removing the first window renegotiates again; the second keeps playing
+    const headFrames = (await cameraInfo(page)).windows[1]?.frames ?? 0;
+    await peer.remove("wrist");
+    await expect.poll(async () => (await cameraInfo(page)).windows.map((w) => w.name)).toEqual(["head"]);
+    await expect.poll(async () => (await cameraInfo(page)).windows[0]?.frames ?? 0).toBeGreaterThan(headFrames + 5);
+    expect((await cameraInfo(page)).videoElements).toBe(1);
+    expect(peer.errors).toEqual([]);
+  });
+
+  test("three windows play at once", async ({ page, server }) => {
+    const conn = await openApp(page, server, { debug: "1" });
+    sender = await CameraSender.open(page.context());
+    const windows: SenderWindow[] = [
+      { ...WRIST, name: "left_wrist", placement: facing([-0.2, 0.45, 0.3], 0.4) },
+      { ...WRIST, name: "right_wrist", pattern: { kind: "solid", color: COLORS.cyan }, placement: facing([-0.2, -0.45, 0.3], 0.4) },
+      { ...HEAD, placement: facing([-0.2, 0, 0.3], 0.4) },
+    ];
+    await sender.connect(conn, windows);
+    for (const w of windows) await waitForFrames(page, w.name);
+    await expectColors(page, "left_wrist", QUADRANT_POINTS, QUADRANT_COLORS);
+    await expectColors(page, "right_wrist", CENTRE_POINTS, [COLORS.cyan, COLORS.cyan, COLORS.cyan]);
+    await expectColors(page, "head", CENTRE_POINTS, [COLORS.red, COLORS.red, COLORS.red]);
+    await expect(page.getByTestId("status-line-video")).toHaveText("Video: ok · 3 windows");
+  });
+
+  test("a reconnect closes the video and negotiates afresh", async ({ page, server }) => {
+    const conn = await openApp(page, server, { debug: "1" });
+    sender = await CameraSender.open(page.context());
+    const first = await sender.connect(conn, [WRIST]);
+    await waitForFrames(page, "wrist");
+    conn.closeWith(1012, "restart");
+    // the connection is gone: windows and their players go with it
+    await expect.poll(async () => (await cameraInfo(page)).windows).toEqual([]);
+    await expect(page.getByTestId("video")).toHaveText("-");
+    expect((await cameraInfo(page)).videoElements).toBe(0);
+    await first.close();
+    const again = await server.connection(1, 15_000);
+    await expect(page.getByTestId("connection")).toHaveText("connected");
+    await sender.connect(again, [WRIST]);
+    await expect(page.getByTestId("video")).toHaveText("ok", { timeout: 15_000 });
+    await waitForFrames(page, "wrist");
+    await expectColors(page, "wrist", QUADRANT_POINTS, QUADRANT_COLORS);
+    expect((await cameraInfo(page)).answers).toBe(2);
+    expect(again.of("rtc_answer")).toHaveLength(1);
+  });
 });
 
