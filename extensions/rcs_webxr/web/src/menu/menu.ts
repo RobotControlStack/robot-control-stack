@@ -3,13 +3,15 @@
 // both drive this one state machine.
 //
 // Sections:
-// - Alignment: "Align by hand" (grab the frame marker; only while the menu is open)
+// - Alignment: "Align by hand" (grab the frame marker; only while the menu is open), "Keep level" (the
+//   frame's z axis stays up), what the frame is and any warning about it
 // - Camera windows: rows supplied by a registered `MenuSection` (show/hide per window, "Arrange windows",
 //   convergence); a placeholder line until one is registered
 // - Status: connection, round-trip time, input rate, recording state, mode
 // - "Close" and "Exit AR"
 
 import type { StatusEntry } from "../app/status";
+import type { FrameStatus } from "../xr/aligned-frame";
 import { button, heading, labelRow, textRow, toggle } from "../panel/layout";
 import type { PanelRow, PanelSpec } from "../panel/layout";
 import type { PointerEvent } from "../panel/pointer";
@@ -20,6 +22,9 @@ export const MENU_WIDTH_PX = 1000;
 
 export const MENU_IDS = {
   alignByHand: "align-by-hand",
+  keepLevel: "keep-level",
+  frameStatus: "frame-status",
+  frameWarning: "frame-warning",
   close: "close",
   exitXr: "exit-ar",
 } as const;
@@ -44,6 +49,18 @@ export interface MenuHooks {
   readonly exitXr: () => void;
 }
 
+/** One line about the robot frame for the menu. */
+export function frameStatusText(status: FrameStatus): string {
+  switch (status.source) {
+    case "default":
+      return "Robot frame: not aligned (reference space origin)";
+    case "manual":
+      return "Robot frame: placed by hand";
+    case "restored":
+      return "Robot frame: restored from the last session";
+  }
+}
+
 export type MenuEvents = {
   /** the panel content changed */
   change: null;
@@ -53,6 +70,8 @@ export class Menu {
   readonly events = new Emitter<MenuEvents>();
   readonly #hooks: MenuHooks;
   #alignByHand = false;
+  #keepLevel = true;
+  #frame: FrameStatus = { source: "default", persistent: false, warning: null };
   #status: readonly StatusEntry[] = [];
   #cameraWindows: MenuSection | null = null;
   #unsubscribeCamera: (() => void) | null = null;
@@ -70,6 +89,25 @@ export class Menu {
   setAlignByHand(on: boolean): void {
     if (on === this.#alignByHand) return;
     this.#alignByHand = on;
+    this.#changed();
+  }
+
+  /** "Keep level": the frame's z axis stays up while it is moved by hand (on by default). */
+  get keepLevel(): boolean {
+    return this.#keepLevel;
+  }
+
+  setKeepLevel(on: boolean): void {
+    if (on === this.#keepLevel) return;
+    this.#keepLevel = on;
+    this.#changed();
+  }
+
+  /** What the robot frame is (alignment section). */
+  setFrameStatus(status: FrameStatus): void {
+    const f = this.#frame;
+    if (f.source === status.source && f.persistent === status.persistent && f.warning === status.warning) return;
+    this.#frame = status;
     this.#changed();
   }
 
@@ -112,6 +150,9 @@ export class Menu {
       case MENU_IDS.alignByHand:
         this.setAlignByHand(!this.#alignByHand);
         break;
+      case MENU_IDS.keepLevel:
+        this.setKeepLevel(!this.#keepLevel);
+        break;
       case MENU_IDS.close:
         this.#hooks.close();
         break;
@@ -138,7 +179,14 @@ export class Menu {
 
   #rows(): PanelRow[] {
     const rows: PanelRow[] = [heading("menu-alignment", "Alignment")];
-    rows.push({ items: [toggle(MENU_IDS.alignByHand, "Align by hand", this.#alignByHand)] });
+    rows.push({
+      items: [toggle(MENU_IDS.alignByHand, "Align by hand", this.#alignByHand), toggle(MENU_IDS.keepLevel, "Keep level", this.#keepLevel)],
+    });
+    if (this.#alignByHand) {
+      rows.push(textRow("align-hint", "Point at or reach the axis marker, hold the trigger, move, release", "accent"));
+    }
+    rows.push(textRow(MENU_IDS.frameStatus, frameStatusText(this.#frame), "muted"));
+    if (this.#frame.warning !== null) rows.push(textRow(MENU_IDS.frameWarning, this.#frame.warning, "warning"));
     rows.push(heading("menu-cameras", "Camera windows"));
     const cameraRows = this.#cameraWindows?.rows() ?? [];
     if (cameraRows.length === 0) rows.push(textRow("camera-none", "No camera windows", "muted"));

@@ -65,6 +65,11 @@ foreign-host page is served through `page.route` under the name `robot-pc.test`.
   `panelInfo(page, id)` (shown, pose, size, item ids, hovered and pressed items), `itemCenter` (world point of
   an item, to aim at), `itemText`; `pointAt(quest, conn, panel, item, hand)` and `clickItem(...)` aim a
   controller ray at an item and pull and release its index trigger.
+- `alignment.ts`: robot-frame alignment: `frameInfo(page)` (frame pose in RCS axes, status, marker state),
+  `setGrip(quest, hand, matrix)` (puts a controller so that its grip pose is the given WebXR matrix, using
+  IWER's grip offset), `startAligning` (menu open, "Align by hand" on), `grabAndPlace(page, quest, conn, from,
+  to)` (grab by reach, move, release; returns the `alignment` sent), `rcsPose(matrix)` and `expectPose` (pose
+  comparison in RCS axes, q and -q equal).
 
 - `mock-server.ts` also has `conn.sendBinary(bytes)` to send a pre-encoded binary frame unchanged.
 - `scene.ts`: scene fixtures and the page's scene diagnostics. `smallScene()` / `fr3Scene()` load a fixture

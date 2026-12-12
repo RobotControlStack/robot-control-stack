@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { MENU_IDS, MENU_WIDTH_PX, Menu } from "../../../src/menu/menu";
+import { MENU_IDS, MENU_WIDTH_PX, Menu, frameStatusText } from "../../../src/menu/menu";
 import type { MenuSection } from "../../../src/menu/menu";
 import { button, layoutPanel, textRow } from "../../../src/panel/layout";
 import type { PanelRow } from "../../../src/panel/layout";
@@ -53,6 +53,8 @@ describe("Menu", () => {
     expect(ids(menu)).toEqual([
       "menu-alignment",
       MENU_IDS.alignByHand,
+      MENU_IDS.keepLevel,
+      MENU_IDS.frameStatus,
       "menu-cameras",
       "camera-none",
       "menu-status",
@@ -93,6 +95,30 @@ describe("Menu", () => {
     expect(changes).toHaveLength(1);
     menu.closed();
     expect(menu.alignByHand).toBe(false);
+  });
+
+  it("toggles Keep level (on by default) and shows a hint while aligning by hand", () => {
+    const { menu } = setup();
+    expect(menu.keepLevel).toBe(true);
+    expect(item(menu, MENU_IDS.keepLevel)).toMatchObject({ kind: "toggle", on: true });
+    menu.handle({ type: "click", id: MENU_IDS.keepLevel });
+    expect(menu.keepLevel).toBe(false);
+    menu.setKeepLevel(false);
+    expect(ids(menu)).not.toContain("align-hint");
+    menu.setAlignByHand(true);
+    expect(ids(menu)).toContain("align-hint");
+  });
+
+  it("shows what the robot frame is and its warning", () => {
+    const { menu, changes } = setup();
+    expect(item(menu, MENU_IDS.frameStatus)?.text).toBe(frameStatusText({ source: "default", persistent: false, warning: null }));
+    menu.setFrameStatus({ source: "default", persistent: false, warning: null });
+    expect(changes).toHaveLength(0);
+    menu.setFrameStatus({ source: "manual", persistent: false, warning: "anchor lost" });
+    expect(item(menu, MENU_IDS.frameStatus)?.text).toBe("Robot frame: placed by hand");
+    expect(item(menu, MENU_IDS.frameWarning)).toMatchObject({ text: "anchor lost", tone: "warning" });
+    expect(frameStatusText({ source: "restored", persistent: true, warning: null })).toMatch(/restored/);
+    expect(frameStatusText({ source: "default", persistent: false, warning: null })).toMatch(/not aligned/);
   });
 
   it("calls the hooks for Close and Exit AR and ignores unknown ids", () => {

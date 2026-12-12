@@ -5,6 +5,7 @@ import type { ShellModel } from "../../../src/app/model";
 import type { Role } from "../../../src/app/params";
 import { Connection } from "../../../src/net/connection";
 import { StaticRobotFrame } from "../../../src/xr/robot-frame";
+import type { RobotFrame } from "../../../src/xr/robot-frame";
 import { FakeClock, FakeSocket, FakeTimers, WELCOME } from "../fakes";
 
 /** `performance.timeOrigin` of the fake page, ms (2025-12-12T12:00:00Z). */
@@ -21,7 +22,7 @@ export interface Setup {
   connect: (role?: Role) => FakeSocket;
 }
 
-export function setup(requested: Role = "operator"): Setup {
+export function setup(requested: Role = "operator", robotFrame: RobotFrame = new StaticRobotFrame()): Setup {
   const sockets: FakeSocket[] = [];
   const timers = new FakeTimers();
   const clock = new FakeClock();
@@ -40,7 +41,7 @@ export function setup(requested: Role = "operator"): Setup {
     params: { deviceName: "Quest", role: requested, wsUrl: "ws://test/ws", wsWarning: null, showFloorInXr: false, debug: false },
     xrSupported: true,
     connection,
-    robotFrame: new StaticRobotFrame(),
+    robotFrame,
     now: clock.now,
     timeOrigin: TIME_ORIGIN,
   });

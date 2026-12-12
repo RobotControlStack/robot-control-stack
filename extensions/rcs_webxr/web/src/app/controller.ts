@@ -18,6 +18,7 @@ import { closeText } from "./model";
 import type { ShellModel } from "./model";
 import type { PageParams } from "./params";
 import type { Input } from "../protocol/codec";
+import type { AlignmentEvent } from "../xr/aligned-frame";
 
 export interface AppControllerOptions {
   readonly params: PageParams;
@@ -57,6 +58,8 @@ export class AppController {
   #inputsSkipped = 0;
   #rateWindow: { start: number; count: number } | null = null;
   #model: ShellModel;
+  /** the last alignment of this session, replayed to a new connection */
+  #lastAlignment: AlignmentEvent | null = null;
 
   constructor(options: AppControllerOptions) {
     this.connection = options.connection;
@@ -94,6 +97,7 @@ export class AppController {
       this.#inputs.resetSeq();
       // a new connection knows nothing about a session that is already running
       for (const c of this.state.replay()) this.#sendSession(c);
+      if (this.state.inXr && this.#lastAlignment !== null) this.#sendAlignment(this.#lastAlignment);
     });
     conn.on("rtt", (rtt) => {
       this.#update({ rtt });
@@ -116,6 +120,7 @@ export class AppController {
     });
     this.state.events.on("change", (snapshot) => {
       if (snapshot.xr === "none") {
+        this.#lastAlignment = null;
         this.gamepads.reset();
         this.#gate.reset();
         this.#rateWindow = null;
@@ -179,6 +184,33 @@ export class AppController {
     this.#inputsSent += 1;
     this.#countRate(sample.time);
     return msg;
+  }
+
+  /**
+   * Tells the server that the robot frame was set or changed (protocol/README.md section 8.4). Only in an XR
+   * session (the pose is relative to its reference space); remembered and replayed to a new connection.
+   * Returns whether it was sent.
+   */
+  sendAlignment(event: AlignmentEvent): boolean {
+    if (!this.state.inXr) return false;
+    this.#lastAlignment = event;
+    return this.#sendAlignment(event);
+  }
+
+  #sendAlignment(event: AlignmentEvent): boolean {
+    if (!this.isOperator) return false;
+    const p = event.pose;
+    return this.#send(() =>
+      this.connection.send({
+        type: "alignment",
+        alignment: {
+          robot_pose: { pos: [p[0], p[1], p[2]], rot: [p[3], p[4], p[5], p[6]] },
+          method: event.method,
+          persistent: event.persistent,
+          timestamp: this.#now(),
+        },
+      }),
+    );
   }
 
   /** Answer to the tracking-reset pop-up; returns false if no reset is pending. */

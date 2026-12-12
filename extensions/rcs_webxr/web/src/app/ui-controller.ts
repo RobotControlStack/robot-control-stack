@@ -1,9 +1,13 @@
 // Connects the app state to the in-headset UI: the menu window follows `AppState.menuOpen`, its status
 // section follows the shell model, and every XR frame feeds the controllers' rays and raw triggers to the
-// panels. Pure; main.ts adds the three.js view (src/render/xr-ui-view.ts) and the HTML copy of the menu.
+// panels and, with "Align by hand" active, to the frame marker. Pure; main.ts adds the three.js view
+// (src/render/xr-ui-view.ts) and the HTML copy of the menu.
 
 import { Menu } from "../menu/menu";
 import type { MenuSection } from "../menu/menu";
+import type { AlignedRobotFrame } from "../xr/aligned-frame";
+import { FrameGrabber } from "../xr/grab";
+import type { MarkerState } from "../xr/grab";
 import type { FrameSample } from "../xr/sample";
 import { XrUi } from "../xr/xr-ui";
 import type { UiPanel } from "../xr/xr-ui";
@@ -26,11 +30,15 @@ export interface UiHooks {
 export class UiController {
   readonly menu: Menu;
   readonly ui: XrUi;
+  readonly frame: AlignedRobotFrame;
   readonly #app: AppController;
   readonly #panels: readonly UiPanel[];
+  readonly #grabber = new FrameGrabber();
+  #marker: MarkerState = "idle";
 
-  constructor(app: AppController, hooks: UiHooks) {
+  constructor(app: AppController, frame: AlignedRobotFrame, hooks: UiHooks) {
     this.#app = app;
+    this.frame = frame;
     this.menu = new Menu({
       close: () => {
         app.state.closeMenu();
@@ -51,10 +59,27 @@ export class UiController {
     app.events.on("change", (model) => {
       this.menu.setStatus(statusEntries(model));
     });
+    this.menu.setFrameStatus(frame.status);
+    frame.onStatus((status) => {
+      this.menu.setFrameStatus(status);
+    });
+    frame.onAligned((event) => {
+      app.sendAlignment(event);
+    });
     app.state.events.on("change", (snapshot) => {
       if (!snapshot.menuOpen) this.menu.closed();
-      if (snapshot.xr === "none") this.ui.reset();
+      if (snapshot.xr === "none") {
+        this.ui.reset();
+        this.#grabber.reset();
+        this.#marker = "idle";
+        frame.sessionEnded();
+      }
     });
+  }
+
+  /** The frame marker: idle, pointed at (can be grabbed) or held. */
+  get marker(): MarkerState {
+    return this.#marker;
   }
 
   /** World size of one canvas pixel of panel `id`, m. */
@@ -71,12 +96,24 @@ export class UiController {
   onXrFrame(sample: FrameSample, now: number): void {
     const state = this.#app.state;
     const controls = this.#app.gamepads.state;
+    const aligning = state.inXr && state.menuOpen && !state.resetPending && this.menu.alignByHand;
     this.ui.update({
       now,
       viewer: sample.viewer,
       left: { ray: sample.left.ray, trigger: controls.left.index_trigger },
       right: { ray: sample.right.ray, trigger: controls.right.index_trigger },
       visible: { [MENU_PANEL.id]: state.inXr && state.menuOpen },
+      pointing: aligning,
     });
+    const grab = this.#grabber.update({
+      active: aligning,
+      keepLevel: this.menu.keepLevel,
+      frame: this.frame.pose,
+      left: { grip: sample.left.grip, pointing: this.ui.pointing("left") },
+      right: { grip: sample.right.grip, pointing: this.ui.pointing("right") },
+    });
+    this.#marker = grab.marker;
+    if (grab.move !== null) this.frame.moveTo(grab.move);
+    if (grab.place !== null) this.frame.place(grab.place);
   }
 }

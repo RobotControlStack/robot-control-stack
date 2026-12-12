@@ -9,6 +9,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 import type { Pose7 } from "../protocol/conventions";
+import type { MarkerState } from "../xr/grab";
 import { frameScene } from "../scene/framing";
 import { robotFrameTransform } from "../xr/frame-maths";
 
@@ -43,9 +44,17 @@ function createAxisMarker(): THREE.Group {
     new THREE.SphereGeometry(AXIS_THICKNESS * 1.5, 12, 8),
     new THREE.MeshBasicMaterial({ color: 0xffffff }),
   );
+  origin.name = "robot-frame-marker-origin";
   group.add(origin);
   return group;
 }
+
+/** Marker look per grab state: scale and origin colour. */
+const MARKER_LOOK: Readonly<Record<MarkerState, { scale: number; color: number }>> = {
+  idle: { scale: 1, color: 0xffffff },
+  hover: { scale: 1.3, color: 0xffd040 },
+  held: { scale: 1.3, color: 0x4aa3ff },
+};
 
 export class View {
   readonly renderer: THREE.WebGLRenderer;
@@ -58,6 +67,8 @@ export class View {
   /** the stats line drawn over the view */
   readonly stats: HTMLElement;
   readonly #container: HTMLElement;
+  readonly #marker: THREE.Group;
+  #markerState: MarkerState = "idle";
   #renderRequested = false;
   #renders = 0;
   /** called right before every render, e.g. to apply the newest body poses */
@@ -87,7 +98,8 @@ export class View {
     container.append(this.stats);
 
     this.robotRoot.name = "robot-frame";
-    this.robotRoot.add(createAxisMarker());
+    this.#marker = createAxisMarker();
+    this.robotRoot.add(this.#marker);
     this.scene.add(this.robotRoot);
     // no lights here: the marker is unlit, and the MuJoCo scene brings its own lights
 
@@ -102,6 +114,20 @@ export class View {
     const t = robotFrameTransform(frameRcs);
     this.robotRoot.position.set(...t.position);
     this.robotRoot.quaternion.set(...t.quaternion);
+  }
+
+  /** Highlights the marker while it can be grabbed or is held ("Align by hand"). */
+  setMarkerState(state: MarkerState): void {
+    if (state === this.#markerState) return;
+    this.#markerState = state;
+    const look = MARKER_LOOK[state];
+    this.#marker.scale.setScalar(look.scale);
+    const origin = this.#marker.getObjectByName("robot-frame-marker-origin") as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    origin.material.color.setHex(look.color);
+  }
+
+  get markerState(): MarkerState {
+    return this.#markerState;
   }
 
   /**

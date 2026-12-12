@@ -44,7 +44,11 @@ export function createUiDebug(controller: UiController, view: XrUiView) {
       return { visible: r.visible, panel: r.panel, length: r.length };
     },
     menu() {
-      return { alignByHand: controller.menu.alignByHand };
+      return { alignByHand: controller.menu.alignByHand, keepLevel: controller.menu.keepLevel };
+    },
+    /** The robot frame (reference space, RCS axes), its status and the marker state. */
+    frame() {
+      return { pose: [...controller.frame.pose], status: controller.frame.status, marker: controller.marker };
     },
   };
 }

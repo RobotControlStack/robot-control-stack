@@ -276,3 +276,41 @@ describe("AppController input", () => {
     expect(app.onXrFrame(frameSample({ time: 1 }))?.seq).toBe(0);
   });
 });
+
+describe("AppController alignment", () => {
+  const EVENT = { method: "manual" as const, pose: [1, 2, 3, 0, 0, 0, 1] as const, persistent: true };
+
+  it("sends alignment only in a session as operator and replays the last one to a new connection", () => {
+    const { app, connect, clock, timers } = setup();
+    let s = connect();
+    expect(app.sendAlignment(EVENT)).toBe(false);
+    app.state.xrEntered();
+    clock.t = 77;
+    expect(app.sendAlignment(EVENT)).toBe(true);
+    expect(s.messagesOf("alignment")).toEqual([
+      {
+        type: "alignment",
+        alignment: { robot_pose: { pos: [1, 2, 3], rot: [0, 0, 0, 1] }, method: "manual", persistent: true, timestamp: 77 },
+      },
+    ]);
+    s.serverClose(1006);
+    expect(app.sendAlignment(EVENT)).toBe(false);
+    timers.advance(1000);
+    s = connect();
+    expect(s.messages.map((m) => m.type)).toEqual(["hello", "session", "alignment"]);
+    app.state.xrExited();
+    timers.advance(1);
+    s.serverClose(1006);
+    timers.advance(1000);
+    s = connect();
+    expect(s.messages.map((m) => m.type)).toEqual(["hello"]);
+  });
+
+  it("does not send alignment as a viewer", () => {
+    const { app, connect } = setup("viewer");
+    const s = connect();
+    app.state.xrEntered();
+    expect(app.sendAlignment(EVENT)).toBe(false);
+    expect(s.messagesOf("alignment")).toEqual([]);
+  });
+});

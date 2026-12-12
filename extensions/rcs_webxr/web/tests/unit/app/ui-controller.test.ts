@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MENU_PANEL, UiController } from "../../../src/app/ui-controller";
 import { recordingText, statusEntries } from "../../../src/app/status";
 import { MENU_IDS } from "../../../src/menu/menu";
+import { AlignedRobotFrame } from "../../../src/xr/aligned-frame";
 import { findBox } from "../../../src/panel/layout";
 import { panelPoint, pixelToLocal } from "../../../src/xr/placement";
 import type { HandInit } from "../xr/sources";
@@ -20,9 +21,10 @@ function menuItemPoint(ui: UiController, id: string): [number, number, number] {
 }
 
 function build() {
-  const s = setup();
+  const frame = new AlignedRobotFrame();
+  const s = setup("operator", frame);
   const exitXr = vi.fn();
-  const ui = new UiController(s.app, { exitXr });
+  const ui = new UiController(s.app, frame, { exitXr });
   const socket = s.connect();
   s.app.state.xrEntered();
   let t = 0;
@@ -121,5 +123,50 @@ describe("UiController", () => {
     const section = { rows: () => [], handle: () => false, onChange: () => () => undefined };
     ui.setCameraWindows(section);
     ui.setCameraWindows(null);
+  });
+
+  it("moves the frame with the marker grabbed by reach while aligning by hand and sends a manual alignment", () => {
+    const { ui, app, step, socket } = build();
+    step({ left: { pad: { menu: true } } });
+    ui.menu.setAlignByHand(true);
+    const grip = (position: [number, number, number], trigger = 0): HandInit => ({ pad: { trigger }, grip: { position } });
+    step({ right: grip([0, 0.05, 0]) });
+    expect(ui.marker).toBe("hover");
+    step({ right: grip([0, 0.05, 0], 1) });
+    expect(ui.marker).toBe("held");
+    step({ right: grip([0.1, 0.05, -0.2], 1) });
+    // WebXR (+0.1 x, -0.2 z) is RCS (+0.2 x, -0.1 y)
+    expect(ui.frame.pose.slice(0, 3).map((v) => Number(v.toFixed(9)))).toEqual([0.2, -0.1, 0]);
+    expect(socket.messagesOf("alignment")).toEqual([]);
+    step({ right: grip([0.1, 0.05, -0.2], 0) });
+    expect(ui.marker).toBe("idle");
+    const sent = socket.messagesOf("alignment");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.alignment).toMatchObject({ method: "manual", persistent: false });
+    expect(sent[0]?.alignment.robot_pose.pos.map((v) => Number(v.toFixed(9)))).toEqual([0.2, -0.1, 0]);
+    expect(ui.menu.spec().rows.flatMap((r) => r.items).find((i) => i.id === MENU_IDS.frameStatus)?.text).toMatch(/by hand/);
+    // input poses are now in the new frame: the grip at the frame origin (5 cm above) reads ~(0, 0, 0.05)
+    const before = socket.messagesOf("input").length;
+    app.state.closeMenu();
+    step({ right: grip([0.1, 0.05, -0.2], 0) });
+    const msg = socket.messagesOf("input")[before];
+    expect(msg?.right.pos.map((v) => Number(v.toFixed(9)))).toEqual([0, 0, 0.05]);
+    // a new session starts at the default frame again
+    app.state.xrExited();
+    expect(ui.frame.pose).toEqual([0, 0, 0, 0, 0, 0, 1]);
+    expect(ui.marker).toBe("idle");
+  });
+
+  it("does not grab without Align by hand or while a reset is pending", () => {
+    const { ui, app, step } = build();
+    step({ left: { pad: { menu: true } } });
+    const at = { pad: { trigger: 1 }, grip: { position: [0, 0, 0] as [number, number, number] } };
+    step({ right: at });
+    expect(ui.marker).toBe("idle");
+    ui.menu.setAlignByHand(true);
+    app.state.trackingReset();
+    step({ right: { pad: { trigger: 0 }, grip: at.grip } });
+    step({ right: at });
+    expect(ui.marker).toBe("idle");
   });
 });

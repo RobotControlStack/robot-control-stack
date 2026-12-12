@@ -17,7 +17,7 @@ import { SceneController, sceneStatusText, statsText } from "./scene/controller"
 import { decodeTexture } from "./scene/texture-decode";
 import { PanelDom } from "./ui/panel-dom";
 import { ShellView } from "./ui/shell";
-import { StaticRobotFrame } from "./xr/robot-frame";
+import { AlignedRobotFrame } from "./xr/aligned-frame";
 import type { RobotFrame } from "./xr/robot-frame";
 import { sampleFrame } from "./xr/sample";
 import { XrSessionManager } from "./xr/session";
@@ -60,7 +60,7 @@ async function main(): Promise<void> {
     },
     now: headsetNow,
   });
-  const robotFrame: RobotFrame = new StaticRobotFrame();
+  const robotFrame = new AlignedRobotFrame();
   const app = new AppController({
     params,
     xrSupported,
@@ -103,7 +103,7 @@ async function main(): Promise<void> {
   view.setRobotFrame(robotFrame.pose);
 
   // the menu window: in the headset as panels in the scene, on the page as HTML (same state machine)
-  const uiController = new UiController(app, {
+  const uiController = new UiController(app, robotFrame, {
     exitXr: () => {
       void xrSession?.exit();
     },
@@ -186,11 +186,12 @@ async function main(): Promise<void> {
       app.state.trackingReset();
     },
     onFrame: (time, frame, referenceSpace) => {
-      robotFrame.update(frame, referenceSpace);
+      (robotFrame as RobotFrame).update(frame, referenceSpace);
       const sample = sampleFrame(frame, referenceSpace, time);
       app.onXrFrame(sample);
       uiController.onXrFrame(sample, headsetSeconds(performance.timeOrigin, time));
       uiView.sync();
+      view.setMarkerState(uiController.marker);
       view.setRobotFrame(robotFrame.pose);
       view.render();
     },
