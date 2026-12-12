@@ -188,8 +188,14 @@ class TeleopSession:
             raise self.error
 
 
-def start_session(server: WebXRServer, data_dir: Path, *, read_frequency: int = 200) -> TeleopSession:
-    """Builds the env, publisher, operator and storage like ``franka.py`` and runs ``TeleopLoop`` in a thread."""
+def start_session(
+    server: WebXRServer, data_dir: Path, *, read_frequency: int = 200, simplify: bool = False
+) -> TeleopSession:
+    """Builds the env, publisher, operator and storage like ``franka.py`` and runs ``TeleopLoop`` in a thread.
+
+    ``simplify`` publishes the scene with the exporter's mesh simplification, as ``franka.py`` does; the pytest
+    session leaves it off (not under test there), the browser end-to-end tests turn it on.
+    """
     session = TeleopSession(server=server, data_dir=data_dir)
 
     def run() -> None:
@@ -208,7 +214,7 @@ def start_session(server: WebXRServer, data_dir: Path, *, read_frequency: int = 
 
             sim = env.get_wrapper_attr("sim")
             session.publisher = MujocoPublisher(
-                sim.model, sim.data, server.host, visible_geoms_groups=[1, 2], simplify=False  # not under test here
+                sim.model, sim.data, server.host, visible_geoms_groups=[1, 2], simplify=simplify
             )
             # the shared server runs already (the test started it); these only matter when it does not
             config = QuestConfig(
