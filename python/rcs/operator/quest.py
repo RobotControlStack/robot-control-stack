@@ -1,7 +1,7 @@
 import copy
 import logging
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from time import sleep
 from typing import Any
@@ -14,52 +14,37 @@ from rcs.operator.interface import BaseOperator, BaseOperatorConfig, TeleopComma
 from rcs.sim.sim import Sim
 from rcs.utils import SimpleFrameRate
 
-try:
-    from simpub.core.simpub_server import RigidObjectUpdateData, SimPublisher
-    from simpub.core.video_streamer import VideoStreamerManager
-    from simpub.parser.simdata import SimObject, SimScene, SimSceneConfig
-    from simpub.xr_device.meta_quest3 import MetaQuest3
-
-    HAS_SIMPUB = True
-except ImportError:
-    HAS_SIMPUB = False
-
 logger = logging.getLogger(__name__)
 
-# download the iris apk from the following repo release: https://github.com/intuitive-robots/IRIS-Meta-Quest3
-# in order to use usb connection install adb install adb
-# sudo apt install android-tools-adb
-# install it on your quest with
-# adb install IRIS-Meta-Quest3.apk
+_INSTALL_HINT = (
+    "QuestOperator needs the rcs_webxr extension (the WebXR teleoperation app). Install it with "
+    "`pip install -e extensions/rcs_webxr` from the RCS repository."
+)
 
-if HAS_SIMPUB:
+# The headset device class. ``None`` means rcs_webxr's ``MetaQuest3``, which is imported on first use so that
+# this module imports without the extension. Tests replace it with a fake that takes the device name.
+MetaQuest3: Any = None
 
-    class FakeSimPublisher(SimPublisher):
-        def get_update(self):
-            return RigidObjectUpdateData(data={})
 
-    class FakeSimScene(SimScene):
-        def __init__(self, name: str = "RCS"):
-            super().__init__(
-                SimSceneConfig(
-                    name=name,
-                    pos=[0.0, 0.0, 0.0],
-                    rot=[0.0, 0.0, 0.0, 1.0],
-                    scale=[1.0, 1.0, 1.0],
-                )
-            )
-            self.root.add_data(
-                SimObject(
-                    name="root",
-                    parent="root",
-                    trans={
-                        "pos": [0.0, 0.0, 0.0],
-                        "rot": [0.0, 0.0, 0.0, 1.0],
-                        "scale": [1.0, 1.0, 1.0],
-                    },
-                    visuals=[],
-                )
-            )
+def _import_webxr_device() -> tuple[Callable[..., Any], Any]:
+    """rcs_webxr's ``get_server`` and ``MetaQuest3``; a clear ImportError if the extension is missing."""
+    try:
+        from rcs_webxr.server import get_server
+        from rcs_webxr.xr_device.meta_quest3 import MetaQuest3 as WebXRMetaQuest3
+    except ImportError as e:
+        raise ImportError(_INSTALL_HINT) from e
+    return get_server, WebXRMetaQuest3
+
+
+def _import_video_streamer_manager() -> Any | None:
+    """rcs_webxr's ``VideoStreamerManager``, or ``None`` while the extension has no video support."""
+    try:
+        from rcs_webxr.core.video_streamer import (  # type: ignore[import-not-found,unused-ignore]
+            VideoStreamerManager,
+        )
+    except ImportError:
+        return None
+    return VideoStreamerManager
 
 
 class QuestOperator(BaseOperator):
@@ -69,10 +54,6 @@ class QuestOperator(BaseOperator):
 
     def __init__(self, config: "QuestConfig", sim: Sim | None = None):
         super().__init__(config, sim)
-        if not HAS_SIMPUB:
-            msg = "simpub is not installed. Please install it to use QuestOperator."
-            raise ImportError(msg)
-
         self.config: QuestConfig
 
         self._resource_lock = threading.Lock()
@@ -93,26 +74,20 @@ class QuestOperator(BaseOperator):
 
         self._step_env = False
         self._set_frame = {key: Pose() for key in self.controller_names}
-        self._video_stream_manager = None
+        self._video_stream_manager: Any = None
         self._video_streamers: dict[str, Any] = {}
-        if not self.config.simulation:
-            self._publisher = FakeSimPublisher(FakeSimScene(), self.config.mq3_addr)
-            # Not working code for digital twin:
-            # robot_cfg = default_sim_robot_cfg("fr3_empty_world")
-            # sim_cfg = SimConfig()
-            # sim_cfg.async_control = True
-            # twin_env = SimMultiEnvCreator()(
-            #     name2id=ROBOT2IP,
-            #     robot_cfg=robot_cfg,
-            #     control_mode=ControlMode.JOINTS,
-            #     gripper_cfg=default_sim_gripper_cfg(),
-            #     sim_cfg=sim_cfg,
-            # )
-            # sim = env_rel.unwrapped.envs[ROBOT2IP.keys().__iter__().__next__()].sim
-            # sim.open_gui()
-            # MujocoPublisher(sim.model, sim.data, MQ3_ADDR, visible_geoms_groups=list(range(1, 3)))
-            # env_rel = DigitalTwin(env_rel, twin_env)
-        self._reader = MetaQuest3("RCSNode")
+        self._video_unavailable = False
+        # The headset connects to the process-wide rcs_webxr server on config.mq3_addr. In simulation the scene is
+        # published by a MujocoPublisher; on hardware nothing is published and the operator sees the real robot.
+        self._reader = self._open_device()
+
+    def _open_device(self) -> Any:
+        device_class = MetaQuest3
+        if device_class is None:
+            get_server, device_class = _import_webxr_device()
+            server = get_server(self.config.mq3_addr, self.config.port, tls=self.config.tls)
+            server.announce()
+        return device_class("RCSNode")
 
     def _reset_origin_to_current(self, controller: str | None = None):
         with self._cmd_lock:
@@ -188,7 +163,14 @@ class QuestOperator(BaseOperator):
             return
 
         if self._video_stream_manager is None:
-            self._video_stream_manager = VideoStreamerManager(self.config.mq3_addr)
+            if self._video_unavailable:
+                return
+            manager_class = _import_video_streamer_manager()
+            if manager_class is None:
+                logger.warning("camera windows are not available in this version of rcs_webxr; not showing cameras")
+                self._video_unavailable = True
+                return
+            self._video_stream_manager = manager_class(self.config.mq3_addr)
 
         for camera_name, camera_data in frames.items():
             if not isinstance(camera_data, dict) or "rgb" not in camera_data:
@@ -217,9 +199,10 @@ class QuestOperator(BaseOperator):
 
     def close(self):
         self._reader.disconnect()
-        # self._publisher.shutdown()
         self._exit_requested = True
-        self.join()
+        # not from the operator thread itself (it would wait for itself), and not before start()
+        if self.ident is not None and threading.current_thread() is not self:
+            self.join()
 
     def run(self):
         rate_limiter = SimpleFrameRate(self.config.read_frequency, "teleop readout")
@@ -321,3 +304,7 @@ class QuestConfig(BaseOperatorConfig):
     mq3_addr: str = "10.42.0.1"
     switched_left_right: bool = False
     display_cameras: bool = True
+    port: int = 8443
+    """Port of the rcs_webxr server (page and WebSocket); only used if the server does not run yet."""
+    tls: bool = True
+    """Serve the page over HTTPS with a self-signed certificate (needed for WebXR, except through adb reverse)."""

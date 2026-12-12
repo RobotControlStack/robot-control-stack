@@ -1,7 +1,7 @@
 """Characterization tests for QuestOperator.
 
-They drive the real ``run()`` loop in its thread with a scripted reader in place of simpub's ``MetaQuest3``, so
-neither simpub nor a headset is needed. The reader hands out one packet per poll and the test waits until the
+They drive the real ``run()`` loop in its thread with a scripted reader in place of rcs_webxr's ``MetaQuest3``, so
+neither rcs_webxr nor a headset is needed. The reader hands out one packet per poll and the test waits until the
 loop polls again, which means the previous packet has been fully processed; every step is therefore
 deterministic.
 
@@ -65,7 +65,7 @@ def packet(
 
 
 class ScriptedReader:
-    """Stands in for simpub's MetaQuest3: hands out scripted packets, one per poll of the operator loop."""
+    """Stands in for rcs_webxr's MetaQuest3: hands out scripted packets, one per poll of the operator loop."""
 
     def __init__(self) -> None:
         self._packets: queue.Queue[Any] = queue.Queue()
@@ -134,7 +134,6 @@ def make_harness(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
             device_names.append(name)
             return reader
 
-        monkeypatch.setattr(quest, "HAS_SIMPUB", True)
         monkeypatch.setattr(quest, "MetaQuest3", fake_device, raising=False)
         monkeypatch.setattr(quest, "sleep", fake_sleep)
         config.setdefault("read_frequency", 1000)

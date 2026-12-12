@@ -1,3 +1,5 @@
+import subprocess
+import sys
 import threading
 from typing import Any, cast
 
@@ -52,7 +54,6 @@ class _NoReader:
 @pytest.fixture()
 def unstarted_operator(monkeypatch: pytest.MonkeyPatch) -> QuestOperator:
     """A QuestOperator built by its real constructor with a fake reader; its thread is never started."""
-    monkeypatch.setattr(quest, "HAS_SIMPUB", True)
     monkeypatch.setattr(quest, "MetaQuest3", lambda _name: _NoReader(), raising=False)
     operator = QuestOperator(QuestConfig())
     operator.consume_commands()
@@ -146,3 +147,153 @@ def test_released_triggers_makes_the_operator_let_go(unstarted_operator: QuestOp
     operator._process(held)
     operator._process(held.released_triggers())
     assert operator.consume_commands().reset_origin_to_current == {"left": True, "right": True}
+
+
+# --- rcs_webxr backend ------------------------------------------------------------------------------------------
+
+_BLOCK_RCS_WEBXR = """
+import importlib.abc, sys
+
+class Block(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path=None, target=None):
+        if name == "rcs_webxr" or name.startswith("rcs_webxr."):
+            raise ImportError(f"No module named {name!r} (blocked)")
+        return None
+
+sys.meta_path.insert(0, Block())
+"""
+
+
+def test_module_imports_without_rcs_webxr_and_operator_explains_what_is_missing():
+    code = (
+        _BLOCK_RCS_WEBXR
+        + """
+import rcs.operator.quest as quest
+try:
+    quest.QuestOperator(quest.QuestConfig(mq3_addr="127.0.0.1"))
+except ImportError as e:
+    print("ImportError:", e)
+"""
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False, timeout=120)
+    assert result.returncode == 0, result.stderr
+    assert "ImportError: QuestOperator needs the rcs_webxr extension" in result.stdout
+    assert "pip install -e extensions/rcs_webxr" in result.stdout
+
+
+def test_module_imports_with_rcs_webxr():
+    pytest.importorskip("rcs_webxr")
+    result = subprocess.run(
+        [sys.executable, "-c", "import rcs.operator.quest as q; assert q.MetaQuest3 is None"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_quest_config_defaults():
+    config = QuestConfig()
+    assert (config.mq3_addr, config.port, config.tls) == ("10.42.0.1", 8443, True)
+    assert config.operator_class is QuestOperator
+
+
+class _FakeStreamer:
+    def __init__(self) -> None:
+        self.images: list[np.ndarray] = []
+
+    def update_cv_image(self, image: np.ndarray) -> None:
+        self.images.append(image)
+
+
+class _FakeVideoManager:
+    def __init__(self, ip_addr: str) -> None:
+        self.ip_addr = ip_addr
+        self.streamers: dict[str, tuple[int, int, _FakeStreamer]] = {}
+
+    def create_streamer(self, topic: str, width: int, height: int) -> _FakeStreamer:
+        streamer = _FakeStreamer()
+        self.streamers[topic] = (width, height, streamer)
+        return streamer
+
+
+def _observation() -> dict[str, Any]:
+    image = np.zeros((4, 6, 3), dtype=np.uint8)
+    image[..., 0] = 255  # RGB red
+    return {
+        "frames": {
+            "head_left": {"rgb": {"data": image}},
+            "wrist": {"rgb": {"data": image}},
+            "depth_only": {"depth": {"data": image}},
+        }
+    }
+
+
+def test_set_camera_without_video_support_warns_once_and_skips(
+    unstarted_operator: QuestOperator, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    calls: list[None] = []
+
+    def unavailable() -> None:
+        calls.append(None)
+
+    monkeypatch.setattr(quest, "_import_video_streamer_manager", unavailable)
+    unstarted_operator.set_camera(_observation())
+    unstarted_operator.set_camera(_observation())
+    assert len(calls) == 1
+    assert caplog.text.count("camera windows are not available") == 1
+    assert unstarted_operator._video_streamers == {}
+
+
+def test_set_camera_streams_each_camera(unstarted_operator: QuestOperator, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(quest, "_import_video_streamer_manager", lambda: _FakeVideoManager)
+    unstarted_operator.config.mq3_addr = "127.0.0.1"
+    unstarted_operator.set_camera(_observation())
+    unstarted_operator.set_camera(_observation())
+    manager = unstarted_operator._video_stream_manager
+    assert isinstance(manager, _FakeVideoManager)
+    assert manager.ip_addr == "127.0.0.1"
+    assert set(manager.streamers) == {"head_camera_left", "wrist_camera"}
+    width, height, streamer = manager.streamers["wrist_camera"]
+    assert (width, height) == (6, 4)
+    assert len(streamer.images) == 2
+    assert streamer.images[0][0, 0].tolist() == [0, 0, 255]  # BGR for update_cv_image
+
+
+def test_set_camera_does_nothing_when_disabled(unstarted_operator: QuestOperator, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(quest, "_import_video_streamer_manager", pytest.fail)
+    unstarted_operator.config.display_cameras = False
+    unstarted_operator.set_camera(_observation())
+    unstarted_operator.config.display_cameras = True
+    unstarted_operator.set_camera({"frames": None})
+    unstarted_operator.set_camera({})
+
+
+def test_close_before_start(unstarted_operator: QuestOperator):
+    unstarted_operator.close()  # never started: nothing to join
+    assert not unstarted_operator.is_alive()
+
+
+def test_close_from_the_operator_thread_does_not_deadlock(monkeypatch: pytest.MonkeyPatch):
+    class ClosingReader(_NoReader):
+        operator: QuestOperator | None = None
+        disconnects = 0
+
+        def get_controller_data(self) -> None:
+            assert self.operator is not None
+            self.operator.close()  # e.g. a callback in the reader that stops teleoperation
+
+        def disconnect(self) -> None:
+            self.disconnects += 1
+
+    reader = ClosingReader()
+    monkeypatch.setattr(quest, "MetaQuest3", lambda _name: reader)
+    monkeypatch.setattr(quest, "sleep", lambda _s: None)
+    operator = QuestOperator(QuestConfig())
+    reader.operator = operator
+    operator.start()
+    operator.join(5)
+    assert not operator.is_alive()
+    assert reader.disconnects >= 1
+    operator.close()  # and again from outside, as TeleopLoop.stop does

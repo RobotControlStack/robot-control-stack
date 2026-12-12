@@ -1,0 +1,85 @@
+"""QuestOperator (rcs-core) on the rcs_webxr device, without a robot: the operator thread reads a FakeHeadset."""
+
+import time
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import numpy as np
+import pytest
+from rcs.operator import quest
+from rcs.operator.quest import QuestConfig, QuestOperator
+from rcs_webxr.server import get_server, shared_server
+from rcs_webxr.testing import FakeHeadset
+from rcs_webxr.xr_device.meta_quest3 import MetaQuest3
+
+
+def wait_until(predicate: Callable[[], Any], timeout: float = 5.0) -> Any:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = predicate()
+        if result:
+            return result
+        time.sleep(0.01)
+    pytest.fail("condition not met in time")
+
+
+@pytest.fixture()
+def operator(capsys: pytest.CaptureFixture[str]) -> Iterator[QuestOperator]:
+    assert quest.MetaQuest3 is None  # the real device, imported on first use
+    op = QuestOperator(QuestConfig(simulation=False, mq3_addr="127.0.0.1", port=0, tls=False, read_frequency=200))
+    out = capsys.readouterr().out
+    server = shared_server()
+    assert server is not None
+    assert server.host == "127.0.0.1"
+    assert not server.tls
+    assert f"Open {server.url} in the headset browser." in out
+    assert server.mode == "hardware"  # nothing is published on hardware
+    op.start()
+    yield op
+    op.close()
+    assert not op.is_alive()
+
+
+def test_operator_reads_the_headset(operator: QuestOperator):
+    assert isinstance(operator._reader, MetaQuest3)
+    assert operator._reader.device_name == "RCSNode"
+    server = get_server()
+    operator.consume_commands()
+    with FakeHeadset(server) as headset:
+        assert operator._reader.wait_for_connection(5)
+        headset.enter_xr()
+        headset.hold_trigger("right", send=False)
+        headset.start_streaming(rate=200)  # like the browser: input every XR frame
+        wait_until(lambda: operator._prev_data is not None and operator._prev_data.right.index_trigger > 0.5)
+        start = np.array(headset.controller.right.pos)
+        for i in range(1, 51):
+            headset.set_hand("right", send=False, pos=(float(start[0]) + 0.001 * i, float(start[1]), float(start[2])))
+            headset.wait_inputs(1)
+        wait_until(lambda: abs(operator.consume_action()["right"]["tquat"][0] - 0.05) < 1e-6)
+        action = operator.consume_action()["right"]["tquat"]
+        np.testing.assert_allclose(action, [0.05, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], atol=1e-6)
+        headset.set_buttons(A=True, send=False)
+        headset.wait_inputs(3)
+        headset.set_buttons(A=False, send=False)
+        assert wait_until(lambda: operator.consume_commands().record)
+
+
+def test_close_detaches_the_device_and_keeps_the_server(operator: QuestOperator):
+    server = get_server()
+    operator.close()
+    assert not operator.is_alive()
+    assert not operator._reader._running
+    assert server.running
+    assert server.device_name is None  # unregistered: a new operator can attach
+    operator.close()  # idempotent, as TeleopLoop.stop() closes and joins again
+
+
+@pytest.mark.usefixtures("operator")
+def test_second_operator_reuses_the_shared_server():
+    server = get_server()
+    other = QuestOperator(QuestConfig(simulation=False, mq3_addr="127.0.0.1", port=0, tls=False))
+    try:
+        assert get_server() is server
+        assert other._reader.server is server
+    finally:
+        other.close()
