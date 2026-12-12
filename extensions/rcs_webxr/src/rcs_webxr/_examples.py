@@ -369,6 +369,18 @@ def invalid_examples() -> list[dict[str, Any]]:
         ("negative_uint", patched(ping, ("seq",), -1), "invalid_value"),
         ("uint_overflow", patched(ping, ("seq",), 2**32), "invalid_value"),
         ("hello_version_mismatch", patched({**hello, "future_field": 1}, ("protocol_version",), 2), "version_mismatch"),
+        (
+            "hello_version_float",
+            '{"type":"hello","protocol_version":2.0,"device_name":"RCSNode","role":"viewer","xr_available":false,'
+            '"cached_assets":[]}',
+            "version_mismatch",
+        ),
+        (
+            "hello_version_fraction",
+            '{"type":"hello","protocol_version":1.5,"device_name":"RCSNode","role":"viewer","xr_available":false,'
+            '"cached_assets":[]}',
+            "wrong_type",
+        ),
         ("hello_version_wrong_type", patched(hello, ("protocol_version",), "1"), "wrong_type"),
         ("hello_empty_device_name", patched(hello, ("device_name",), ""), "invalid_value"),
         ("hello_long_device_name", patched(hello, ("device_name",), "x" * 65), "invalid_value"),

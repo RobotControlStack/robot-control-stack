@@ -12,6 +12,7 @@ The wire format is specified in ``extensions/rcs_webxr/protocol/README.md``; the
 ``protocol/fixtures``.
 """
 
+import math
 import struct
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal
@@ -558,9 +559,11 @@ def _decode_text(text: str, direction: Direction | None) -> Message:
 def _check_version(msg_type: str, version: Any) -> None:
     # checked before the other fields so that a client of another version gets a version error, not a
     # complaint about fields that its version has and this one has not
-    if isinstance(version, int) and not isinstance(version, bool) and version != PROTOCOL_VERSION:
-        msg = f"{msg_type}.protocol_version is {version}, this side speaks version {PROTOCOL_VERSION}"
-        raise ProtocolVersionError(remote_version=version, message=msg)
+    if isinstance(version, bool) or not isinstance(version, int | float):
+        return
+    if math.isfinite(version) and float(version).is_integer() and version != PROTOCOL_VERSION:
+        msg = f"{msg_type}.protocol_version is {int(version)}, this side speaks version {PROTOCOL_VERSION}"
+        raise ProtocolVersionError(remote_version=int(version), message=msg)
 
 
 def _bad(message: str) -> ProtocolError:
