@@ -63,6 +63,16 @@ export function roleText(model: Pick<ShellModel, "role" | "requestedRole">): str
   return model.role;
 }
 
+/**
+ * The server's package version and this page's client id, e.g. "0.7.4 (client 3)"; after a disconnect only the
+ * version of the last server (there is no client id then), "-" before the first connection.
+ */
+export function serverText(model: Pick<ShellModel, "serverVersion" | "clientId">): string {
+  if (model.serverVersion === null) return "-";
+  if (model.clientId === null) return model.serverVersion;
+  return `${model.serverVersion} (client ${String(model.clientId)})`;
+}
+
 /** Input rate in Hz, or "-". */
 export function inputRateText(model: Pick<ShellModel, "inputRate">): string {
   return model.inputRate === null ? "-" : `${model.inputRate.toFixed(0)} Hz`;

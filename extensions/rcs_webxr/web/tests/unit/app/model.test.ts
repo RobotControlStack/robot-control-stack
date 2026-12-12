@@ -8,6 +8,7 @@ import {
   inputRateText,
   roleText,
   rttText,
+  serverText,
   videoText,
   xrText,
 } from "../../../src/app/model";
@@ -56,6 +57,10 @@ describe("shell model", () => {
     expect(roleText(BASE)).toBe("operator");
     expect(roleText({ ...BASE, role: "viewer" })).toBe("viewer (requested operator)");
     expect(roleText({ ...BASE, role: null })).toBe("-");
+    expect(serverText({ serverVersion: null, clientId: null })).toBe("-");
+    expect(serverText({ serverVersion: "0.7.4", clientId: 3 })).toBe("0.7.4 (client 3)");
+    // disconnected: the last server's version, no "client null"
+    expect(serverText({ serverVersion: "0.7.4", clientId: null })).toBe("0.7.4");
     expect(rttText(BASE)).toBe("-");
     expect(inputRateText(BASE)).toBe("-");
     expect(inputRateText({ inputRate: 71.6 })).toBe("72 Hz");

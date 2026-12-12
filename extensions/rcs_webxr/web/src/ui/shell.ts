@@ -2,7 +2,7 @@
 // decisions are made in app/model.ts and app/controller.ts.
 
 import type { ResetAnswer } from "../app/app-state";
-import { canEnterXr, canReconnect, connectionText, inputRateText, roleText, rttText, videoText, xrText } from "../app/model";
+import { canEnterXr, canReconnect, connectionText, inputRateText, roleText, rttText, serverText, videoText, xrText } from "../app/model";
 import type { ShellModel } from "../app/model";
 import type { StatusLine } from "../app/status";
 import { APP_TITLE } from "../title";
@@ -184,7 +184,7 @@ export class ShellView {
     this.#set("role", roleText(model));
     this.#set("mode", model.mode ?? "-");
     this.#set("rtt", rttText(model));
-    this.#set("server", model.serverVersion === null ? "-" : `${model.serverVersion} (client ${String(model.clientId)})`);
+    this.#set("server", serverText(model));
     this.#set("close", model.lastClose ?? "-");
     this.#set("xr", xrText(model));
     this.root.dataset.xr = model.xr;
