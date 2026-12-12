@@ -28,6 +28,8 @@ export interface ShellModel {
   readonly resetPending: boolean;
   /** presses of the menu button (local; the button is not sent to the server) */
   readonly menuPresses: number;
+  /** `input` messages per second while sending; null otherwise */
+  readonly inputRate: number | null;
 }
 
 const CONNECTION_TEXT: Readonly<Record<ConnectionState, string>> = {
@@ -50,6 +52,11 @@ export function roleText(model: Pick<ShellModel, "role" | "requestedRole">): str
   if (model.role === null) return "-";
   if (model.role !== model.requestedRole) return `${model.role} (requested ${model.requestedRole})`;
   return model.role;
+}
+
+/** Input rate in Hz, or "-". */
+export function inputRateText(model: Pick<ShellModel, "inputRate">): string {
+  return model.inputRate === null ? "-" : `${model.inputRate.toFixed(0)} Hz`;
 }
 
 /** Round-trip time in milliseconds, or "-". */

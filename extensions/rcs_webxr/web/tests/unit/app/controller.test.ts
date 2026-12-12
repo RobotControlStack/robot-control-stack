@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { FakeSocket, WELCOME } from "../fakes";
-import { controller } from "../xr/sources";
-import { setup } from "./setup";
+import { MAX_BUFFERED_BYTES } from "../../../src/app/controller";
+import { frameSample } from "../xr/sources";
+import { TIME_ORIGIN, setup } from "./setup";
 
 describe("AppController shell model", () => {
   it("starts idle with the page parameters", () => {
@@ -112,22 +113,129 @@ describe("AppController controls", () => {
     const { app, connect } = setup();
     const s = connect();
     app.state.xrEntered();
-    app.updateControls([controller("left", { menu: true })]);
+    const frame = (menu: boolean): void => {
+      app.onXrFrame(frameSample({ left: { pad: { menu } } }));
+    };
+    frame(true);
     expect(app.model).toMatchObject({ menuOpen: true, menuPresses: 1 });
-    app.updateControls([controller("left", { menu: true })]);
-    app.updateControls([controller("left", { menu: false })]);
-    app.updateControls([controller("left", { menu: true })]);
+    frame(true);
+    frame(false);
+    frame(true);
     expect(app.model).toMatchObject({ menuOpen: false, menuPresses: 2 });
     expect(s.messagesOf("session").map((m) => m.event)).toEqual(["xr_entered", "menu_opened", "menu_closed"]);
+    // the menu button is not part of the input
+    expect(JSON.stringify(s.messagesOf("input"))).not.toMatch(/menu/);
   });
 
   it("forgets the menu button state when the session ends", () => {
     const { app } = setup();
     app.state.xrEntered();
-    app.updateControls([controller("left", { menu: true })]);
+    app.onXrFrame(frameSample({ left: { pad: { menu: true } } }));
     app.state.xrExited();
     app.state.xrEntered();
-    app.updateControls([controller("left", { menu: true })]);
+    app.onXrFrame(frameSample({ left: { pad: { menu: true } } }));
     expect(app.model.menuPresses).toBe(2);
+  });
+});
+
+describe("AppController input", () => {
+  const RIGHT = { pad: { trigger: 0.75, squeeze: 0.5, primary: true }, grip: { position: [0.1, 1, -0.4] as [number, number, number] } };
+
+  it("sends one input per XR frame as operator in a session, with seq and the frame time", () => {
+    const { app, connect } = setup();
+    const s = connect();
+    expect(app.onXrFrame(frameSample({ time: 5, right: RIGHT }))).toBeNull();
+    app.state.xrEntered();
+    app.onXrFrame(frameSample({ time: 12.5, right: RIGHT }));
+    app.onXrFrame(frameSample({ time: 23.5, right: RIGHT }));
+    const inputs = s.messagesOf("input");
+    expect(inputs.map((m) => m.seq)).toEqual([0, 1]);
+    expect(inputs[0]?.timestamp).toBeCloseTo((TIME_ORIGIN + 12.5) / 1000, 6);
+    expect(inputs[0]?.right).toMatchObject({ index_trigger: 0.75, hand_trigger: 0.5, tracked: true });
+    expect(inputs[0]?.right.pos[0]).toBeCloseTo(0.4, 9);
+    expect(inputs[0]?.buttons).toEqual({ A: true, B: false, X: false, Y: false });
+    expect(app.inputsSent).toBe(2);
+  });
+
+  it("sends no input as viewer or while disconnected, and none after leaving the session", () => {
+    const viewer = setup();
+    const vs = viewer.connect("viewer");
+    viewer.app.state.xrEntered();
+    expect(viewer.app.onXrFrame(frameSample({ right: RIGHT }))).toBeNull();
+    expect(vs.messagesOf("input")).toEqual([]);
+
+    const { app, connect } = setup();
+    app.state.xrEntered();
+    expect(app.onXrFrame(frameSample({ right: RIGHT }))).toBeNull();
+    const s = connect();
+    app.onXrFrame(frameSample({ right: RIGHT }));
+    app.state.xrExited();
+    app.onXrFrame(frameSample({ right: RIGHT }));
+    expect(s.messagesOf("input")).toHaveLength(1);
+  });
+
+  it("forces the index triggers to 0 while the menu is open or a reset is pending", () => {
+    const { app, connect } = setup();
+    const s = connect();
+    app.state.xrEntered();
+    const trigger = (): number | undefined => app.onXrFrame(frameSample({ right: RIGHT }))?.right.index_trigger;
+    expect(trigger()).toBe(0.75);
+    app.state.openMenu();
+    expect(trigger()).toBe(0);
+    app.state.closeMenu();
+    app.state.trackingReset();
+    expect(trigger()).toBe(0);
+    app.acknowledgeReset("frame_ok");
+    expect(trigger()).toBe(0.75);
+    app.state.trackingReset();
+    app.acknowledgeReset("realign");
+    expect(trigger()).toBe(0);
+    expect(s.messagesOf("input").map((m) => m.right.index_trigger)).toEqual([0.75, 0, 0, 0.75, 0]);
+  });
+
+  it("restarts seq at 0 on a new connection and replays the session first", () => {
+    const { app, connect, timers } = setup();
+    let s = connect();
+    app.state.xrEntered();
+    app.onXrFrame(frameSample({}));
+    app.onXrFrame(frameSample({}));
+    s.serverClose(1006);
+    expect(app.onXrFrame(frameSample({}))).toBeNull();
+    timers.advance(1000);
+    s = connect();
+    app.onXrFrame(frameSample({}));
+    expect(s.messagesOf("input").map((m) => m.seq)).toEqual([0]);
+    expect(s.messages.map((m) => m.type)).toEqual(["hello", "session", "input"]);
+  });
+
+  it("skips frames while the socket is backed up, without using up a seq", () => {
+    const { app, connect } = setup();
+    const s = connect();
+    app.state.xrEntered();
+    s.bufferedAmount = MAX_BUFFERED_BYTES + 1;
+    expect(app.onXrFrame(frameSample({}))).toBeNull();
+    expect(app.inputsSkipped).toBe(1);
+    s.bufferedAmount = 0;
+    expect(app.onXrFrame(frameSample({}))?.seq).toBe(0);
+  });
+
+  it("reports the input rate once per second of frame time", () => {
+    const { app, connect } = setup();
+    connect();
+    app.state.xrEntered();
+    for (let i = 0; i <= 90; i++) app.onXrFrame(frameSample({ time: 1000 + (i * 1000) / 90 }));
+    expect(app.model.inputRate).toBeCloseTo(90, 6);
+    app.state.xrExited();
+    expect(app.model.inputRate).toBeNull();
+  });
+
+  it("does not advance seq when a send fails", () => {
+    const { app, connect, clock, errors } = setup();
+    connect();
+    app.state.xrEntered();
+    expect(app.onXrFrame(frameSample({ time: Number.NaN }))).toBeNull();
+    expect(errors[0]?.message).toMatch(/timestamp/);
+    clock.t = 1;
+    expect(app.onXrFrame(frameSample({ time: 1 }))?.seq).toBe(0);
   });
 });

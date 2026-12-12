@@ -11,6 +11,7 @@ import { View } from "./render/view";
 import { ShellView } from "./ui/shell";
 import { StaticRobotFrame } from "./xr/robot-frame";
 import type { RobotFrame } from "./xr/robot-frame";
+import { sampleFrame } from "./xr/sample";
 import { XrSessionManager } from "./xr/session";
 
 async function immersiveArSupported(): Promise<boolean> {
@@ -50,7 +51,14 @@ async function main(): Promise<void> {
     now: headsetNow,
   });
   const robotFrame: RobotFrame = new StaticRobotFrame();
-  const app = new AppController({ params, xrSupported, connection, robotFrame, now: headsetNow });
+  const app = new AppController({
+    params,
+    xrSupported,
+    connection,
+    robotFrame,
+    now: headsetNow,
+    timeOrigin: performance.timeOrigin,
+  });
 
   let xrSession: XrSessionManager | null = null;
   const shell = new ShellView(root, {
@@ -98,9 +106,9 @@ async function main(): Promise<void> {
     onReset: () => {
       app.state.trackingReset();
     },
-    onFrame: (_time, frame, referenceSpace) => {
+    onFrame: (time, frame, referenceSpace) => {
       robotFrame.update(frame, referenceSpace);
-      app.updateControls(frame.session.inputSources);
+      app.onXrFrame(sampleFrame(frame, referenceSpace, time));
       view.setRobotFrame(robotFrame.pose);
       view.render();
     },

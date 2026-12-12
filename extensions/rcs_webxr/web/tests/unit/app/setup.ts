@@ -7,6 +7,9 @@ import { Connection } from "../../../src/net/connection";
 import { StaticRobotFrame } from "../../../src/xr/robot-frame";
 import { FakeClock, FakeSocket, FakeTimers, WELCOME } from "../fakes";
 
+/** `performance.timeOrigin` of the fake page, ms (2025-12-12T12:00:00Z). */
+export const TIME_ORIGIN = 1_765_540_800_000;
+
 export interface Setup {
   app: AppController;
   sockets: FakeSocket[];
@@ -39,6 +42,7 @@ export function setup(requested: Role = "operator"): Setup {
     connection,
     robotFrame: new StaticRobotFrame(),
     now: clock.now,
+    timeOrigin: TIME_ORIGIN,
   });
   const changes: ShellModel[] = [];
   const errors: Error[] = [];

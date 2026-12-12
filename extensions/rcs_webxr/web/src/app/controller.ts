@@ -3,16 +3,20 @@
 // it frames.
 
 import type { Connection } from "../net/connection";
+import { headsetSeconds } from "../net/clock";
 import type { Clock } from "../net/clock";
 import { Emitter } from "../util/emitter";
 import { GamepadMapper } from "../xr/gamepad";
-import type { ControlsState, InputSourceLike } from "../xr/gamepad";
+import type { ControlsState } from "../xr/gamepad";
+import { InputBuilder } from "../xr/input-builder";
 import type { RobotFrame } from "../xr/robot-frame";
+import type { FrameSample } from "../xr/sample";
 import { AppState } from "./app-state";
 import type { ResetAnswer, SessionChange } from "./app-state";
 import { closeText } from "./model";
 import type { ShellModel } from "./model";
 import type { PageParams } from "./params";
+import type { Input } from "../protocol/codec";
 
 export interface AppControllerOptions {
   readonly params: PageParams;
@@ -21,7 +25,15 @@ export interface AppControllerOptions {
   readonly robotFrame: RobotFrame;
   /** headset clock, s */
   readonly now: Clock;
+  /** `performance.timeOrigin`, ms: XRFrame times are converted to the headset clock with it */
+  readonly timeOrigin: number;
 }
+
+/**
+ * Inputs are state, so when the socket backs up (slow network) the newest frame matters, not a queue of old
+ * ones: no `input` is sent while more than this many bytes wait in the socket.
+ */
+export const MAX_BUFFERED_BYTES = 32 * 1024;
 
 export type AppEvents = {
   /** the shell model changed */
@@ -36,13 +48,19 @@ export class AppController {
   readonly state = new AppState();
   readonly robotFrame: RobotFrame;
   readonly gamepads = new GamepadMapper();
+  readonly #inputs = new InputBuilder();
   readonly #now: Clock;
+  readonly #timeOrigin: number;
+  #inputsSent = 0;
+  #inputsSkipped = 0;
+  #rateWindow: { start: number; count: number } | null = null;
   #model: ShellModel;
 
   constructor(options: AppControllerOptions) {
     this.connection = options.connection;
     this.robotFrame = options.robotFrame;
     this.#now = options.now;
+    this.#timeOrigin = options.timeOrigin;
     this.#model = {
       deviceName: options.params.deviceName,
       requestedRole: options.params.role,
@@ -56,6 +74,7 @@ export class AppController {
       lastClose: null,
       ...this.state.snapshot,
       menuPresses: 0,
+      inputRate: null,
     };
     const conn = this.connection.events;
     conn.on("state", (state) => {
@@ -69,6 +88,7 @@ export class AppController {
         clientId: welcome.client_id,
         rtt: null,
       });
+      this.#inputs.resetSeq();
       // a new connection knows nothing about a session that is already running
       for (const c of this.state.replay()) this.#sendSession(c);
     });
@@ -82,7 +102,12 @@ export class AppController {
       this.#sendSession(c);
     });
     this.state.events.on("change", (snapshot) => {
-      if (snapshot.xr === "none") this.gamepads.reset();
+      if (snapshot.xr === "none") {
+        this.gamepads.reset();
+        this.#rateWindow = null;
+        this.#update({ ...snapshot, inputRate: null });
+        return;
+      }
       this.#update(snapshot);
     });
     // the menu button is handled here and never sent; the menu window itself is drawn by the XR UI
@@ -105,14 +130,57 @@ export class AppController {
     this.connection.start();
   }
 
-  /** Reads the controllers' gamepads of one XR frame (menu button edge included). */
-  updateControls(sources: Iterable<InputSourceLike>): ControlsState {
-    return this.gamepads.update(sources);
+  /** Number of `input` messages sent since the page loaded. */
+  get inputsSent(): number {
+    return this.#inputsSent;
+  }
+
+  /** Number of XR frames whose `input` was not sent because the socket was backed up. */
+  get inputsSkipped(): number {
+    return this.#inputsSkipped;
+  }
+
+  /**
+   * One XR frame: reads the gamepads (the menu button acts locally) and, while in a session as operator,
+   * sends one `input` with the poses in the robot frame. Index triggers read 0 while the menu is open or a
+   * tracking reset is pending. Returns the message sent, or null.
+   */
+  onXrFrame(sample: FrameSample): Input | null {
+    const controls: ControlsState = this.gamepads.update(sample.sources);
+    if (!this.state.inXr || !this.isOperator) return null;
+    if (this.connection.bufferedAmount > MAX_BUFFERED_BYTES) {
+      this.#inputsSkipped += 1;
+      return null;
+    }
+    const msg = this.#inputs.build(sample, controls, {
+      frameRcs: this.robotFrame.pose,
+      holdTriggers: this.state.holdTriggers,
+      timestamp: headsetSeconds(this.#timeOrigin, sample.time),
+    });
+    if (!this.#send(() => this.connection.send(msg))) return null;
+    this.#inputs.advance();
+    this.#inputsSent += 1;
+    this.#countRate(sample.time);
+    return msg;
   }
 
   /** Answer to the tracking-reset pop-up; returns false if no reset is pending. */
   acknowledgeReset(answer: ResetAnswer): boolean {
     return this.state.acknowledgeReset(answer);
+  }
+
+  /** Updates the input rate once per second of XR frame time. */
+  #countRate(time: number): void {
+    if (this.#rateWindow === null) {
+      this.#rateWindow = { start: time, count: 0 };
+      return;
+    }
+    this.#rateWindow.count += 1;
+    const elapsed = time - this.#rateWindow.start;
+    if (elapsed >= 1000) {
+      this.#update({ inputRate: (this.#rateWindow.count * 1000) / elapsed });
+      this.#rateWindow = { start: time, count: 0 };
+    }
   }
 
   #sendSession(c: SessionChange): void {

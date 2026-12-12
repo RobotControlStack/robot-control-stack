@@ -1,6 +1,8 @@
 // Plain-data stand-ins for XRInputSource and its xr-standard gamepad.
 
+import type { PoseLike } from "../../../src/xr/frame-maths";
 import type { GamepadLike, InputSourceLike } from "../../../src/xr/gamepad";
+import type { FrameSample, HandSample } from "../../../src/xr/sample";
 
 export interface PadState {
   trigger?: number;
@@ -38,4 +40,49 @@ export function gamepad(state: PadState = {}): GamepadLike {
 
 export function controller(handedness: XRHandedness, state: PadState | null = {}): InputSourceLike {
   return { handedness, gamepad: state === null ? null : gamepad(state), hand: null };
+}
+
+export interface XrPoseInit {
+  position: [number, number, number];
+  orientation?: [number, number, number, number];
+  emulatedPosition?: boolean;
+  linearVelocity?: [number, number, number];
+  angularVelocity?: [number, number, number];
+}
+
+function point(v: readonly number[], w: number): { x: number; y: number; z: number; w: number } {
+  return { x: v[0] ?? 0, y: v[1] ?? 0, z: v[2] ?? 0, w: v[3] ?? w };
+}
+
+/** An XRPose-like object (WebXR axes). */
+export function xrPose(init: XrPoseInit): PoseLike {
+  return {
+    transform: { position: point(init.position, 1), orientation: point(init.orientation ?? [0, 0, 0, 1], 1) },
+    emulatedPosition: init.emulatedPosition ?? false,
+    linearVelocity: init.linearVelocity === undefined ? undefined : point(init.linearVelocity, 0),
+    angularVelocity: init.angularVelocity === undefined ? undefined : point(init.angularVelocity, 0),
+  };
+}
+
+export interface HandInit {
+  pad?: PadState | null;
+  grip?: XrPoseInit | null;
+}
+
+/** A frame sample with the given controllers (omitted hands have no input source). */
+export function frameSample(init: { time?: number; left?: HandInit; right?: HandInit; viewer?: XrPoseInit | null }): FrameSample {
+  const hand = (name: "left" | "right", h: HandInit | undefined): HandSample => {
+    if (h === undefined) return { source: null, grip: null };
+    const source = controller(name, h.pad === undefined ? {} : h.pad);
+    return { source, grip: h.grip === undefined || h.grip === null ? null : xrPose(h.grip) };
+  };
+  const left = hand("left", init.left);
+  const right = hand("right", init.right);
+  return {
+    time: init.time ?? 0,
+    sources: [left.source, right.source].filter((s): s is NonNullable<typeof s> => s !== null),
+    left,
+    right,
+    viewer: init.viewer === undefined || init.viewer === null ? null : xrPose(init.viewer),
+  };
 }

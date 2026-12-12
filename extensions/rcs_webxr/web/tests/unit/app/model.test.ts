@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { canEnterXr, canReconnect, closeText, connectionText, roleText, rttText, xrText } from "../../../src/app/model";
+import {
+  canEnterXr,
+  canReconnect,
+  closeText,
+  connectionText,
+  inputRateText,
+  roleText,
+  rttText,
+  xrText,
+} from "../../../src/app/model";
 import type { ShellModel } from "../../../src/app/model";
 
 const BASE: ShellModel = {
@@ -18,6 +27,7 @@ const BASE: ShellModel = {
   menuOpen: false,
   resetPending: false,
   menuPresses: 0,
+  inputRate: null,
 };
 
 describe("shell model", () => {
@@ -43,6 +53,8 @@ describe("shell model", () => {
     expect(roleText({ ...BASE, role: "viewer" })).toBe("viewer (requested operator)");
     expect(roleText({ ...BASE, role: null })).toBe("-");
     expect(rttText(BASE)).toBe("-");
+    expect(inputRateText(BASE)).toBe("-");
+    expect(inputRateText({ inputRate: 71.6 })).toBe("72 Hz");
     expect(rttText({ rtt: { rtt: 0.0234, offset: 3 } })).toBe("23 ms");
     expect(closeText(4002, "replaced")).toBe("4002 replaced");
     expect(closeText(1006, "")).toBe("1006");
