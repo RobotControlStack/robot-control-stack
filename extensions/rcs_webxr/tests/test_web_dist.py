@@ -17,6 +17,16 @@ def test_web_dist_contains_index():
     assert "<title>RCS WebXR</title>" in index.read_text()
 
 
+def test_web_dist_contains_the_third_party_notices():
+    """The build writes the licenses of the bundled npm packages next to index.html; the wheel ships them."""
+    notices = rcs_webxr.web_dist_path() / "THIRD_PARTY_NOTICES.txt"
+    assert notices.is_file()
+    text = notices.read_text()
+    assert "three " in text and "License: MIT" in text
+    assert "Copyright © 2010-" in text and "three.js authors" in text
+    assert "Permission is hereby granted" in text
+
+
 @pytest.fixture()
 def setup_py(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     # setup.py only calls setup() when run as __main__, so it can be imported here

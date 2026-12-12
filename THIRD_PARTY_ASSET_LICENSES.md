@@ -48,6 +48,8 @@ The following directories contain third-party assets:
 
 All other repository contents, including original RCS source code and RCS-authored assets, remain under AGPL-3.0 unless another file explicitly states otherwise.
 
+The browser app of the `rcs_webxr` extension bundles third-party JavaScript: three.js (MIT) and a small runtime helper of Vite (MIT). Its build writes their license notices to `THIRD_PARTY_NOTICES.txt` next to `index.html` in the bundle (`extensions/rcs_webxr/src/rcs_webxr/web_dist/`), which ships in the `rcs-webxr` wheel and is served by the app at `/THIRD_PARTY_NOTICES.txt`.
+
 ## Apache License 2.0
 
 This license text applies to the Apache-2.0-licensed asset directories listed above.
