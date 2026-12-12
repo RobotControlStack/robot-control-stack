@@ -49,6 +49,7 @@ import collections
 import concurrent.futures
 import fractions
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -84,6 +85,7 @@ __all__ = [
     "codec_preferences",
     "compose_frame",
     "default_stream_config",
+    "h264_level",
     "negotiated_codecs",
     "output_size",
 ]
@@ -104,6 +106,20 @@ MIN_FORCED_KEYFRAME_INTERVAL = 0.25
 MAX_QUEUED_PACKETS = 4
 #: Threads of one x264 encoder (sliced threads with zerolatency: they add no latency).
 ENCODER_THREADS = 2
+#: H.264 levels (``level_idc``) with their largest frame and macroblock rate (ITU-T H.264, table A-1).
+H264_LEVELS: dict[int, tuple[int, int]] = {
+    30: (1_620, 40_500),
+    31: (3_600, 108_000),
+    32: (5_120, 216_000),
+    40: (8_192, 245_760),
+    42: (8_704, 522_240),
+    50: (22_080, 589_824),
+    51: (36_864, 983_040),
+    52: (36_864, 2_073_600),
+}
+#: The highest H.264 level browsers say they can receive: Chromium answers ``profile-level-id=42e01f`` (Constrained
+#: Baseline, level 3.1) whatever level an offer advertises, so a stream above it is outside what was negotiated.
+BROWSER_H264_LEVEL = 31
 #: Seconds the newest image is repeated when no new one arrives; then nothing is sent until the next image.
 STALE_IMAGE_AFTER = 1.5
 
@@ -118,6 +134,17 @@ def output_size(width: int, height: int, max_width: int) -> tuple[int, int]:
         height = round(height * max_width / width)
         width = max_width
     return max(2, width - width % 2), max(2, height - height % 2)
+
+
+def h264_level(width: int, height: int, rate: float) -> int:
+    """The lowest H.264 level (``level_idc``, e.g. 31 for 3.1) whose frame size and macroblock rate fit a stream
+    of ``width`` x ``height`` at ``rate`` frames per second (52 if none does). x264 writes the same level into
+    the stream it encodes."""
+    macroblocks = math.ceil(width / 16) * math.ceil(height / 16)
+    for level, (max_frame, max_rate) in H264_LEVELS.items():
+        if macroblocks <= max_frame and macroblocks * rate <= max_rate:
+            return level
+    return max(H264_LEVELS)
 
 
 def as_bgr(image: Any) -> np.ndarray:
@@ -184,6 +211,17 @@ class VideoEncoder:
 
     def _open(self, width: int, height: int) -> Any:
         if self.codec == H264:
+            level = h264_level(width, height, self.rate)
+            if level > BROWSER_H264_LEVEL:
+                logger.warning(
+                    "%dx%d at %g fps needs H.264 level %d.%d, above the level %d.%d browsers negotiate; headset "
+                    "decoders may refuse it, use a smaller max_width or max_rate",
+                    width,
+                    height,
+                    self.rate,
+                    *divmod(level, 10),
+                    *divmod(BROWSER_H264_LEVEL, 10),
+                )
             context = av.CodecContext.create("libx264", "w")
             context.profile = "Baseline"  # x264 writes constraint_set1: Constrained Baseline (42e0xx)
             options = {

@@ -33,9 +33,15 @@ Code that does not go through ``QuestOperator`` can use the explicit
 streams) and to ``create_streamer``/``create_stereo_streamer`` (for one window; for a stereo pair the first eye's
 settings count). The defaults suit the cameras of the RCS teleop setups, 1280x720 at 30 Hz:
 
-* 960 pixels wide (per eye): a window in the headset is about 0.4 m wide at 1 to 1.5 m, 15 to 22 degrees, which
-  the Quest 3's roughly 25 pixels per degree resolve with 400 to 550 pixels. 960 keeps some margin for leaning
-  in, and at a given bitrate a smaller picture is sharper than a 1280-wide one; it also needs about half the CPU.
+* 960 pixels wide for a mono window: a window in the headset is about 0.4 m wide at 1 to 1.5 m, 15 to 22 degrees,
+  which the Quest 3's roughly 25 pixels per degree resolve with 400 to 550 pixels. 960 keeps some margin for
+  leaning in, and at a given bitrate a smaller picture is sharper than a 1280-wide one; it also needs about half
+  the CPU.
+* 896 pixels wide per eye for a stereo window (896x504 for a 16:9 camera, 1792x504 in the track). Browsers
+  declare in their SDP answer that they receive H.264 up to level 3.1 (Chromium answers ``profile-level-id``
+  ``42e01f`` whatever the offer says), whose largest frame is 3600 macroblocks at up to 108000 macroblocks per
+  second. Two 960x540 pictures side by side (1920x540, 4080 macroblocks) need level 3.2; 896 per eye is the
+  widest 16:9 pair that stays within level 3.1 at 30 frames per second (see :func:`rcs_webxr.webrtc.h264_level`).
 * 30 frames per second, the rate of the RCS envs and cameras; fewer make hand-eye coordination visibly worse.
 * 1.5 Mbit/s for a mono window, which H.264 needs for a clean 960x540 picture of a scene with motion, and twice
   that, 3 Mbit/s, for a stereo window (two such pictures). Two wrist cameras and a stereo head camera use
@@ -58,6 +64,7 @@ __all__ = [
     "DEFAULT_MAX_WIDTH",
     "DEFAULT_PAIR_TIMEOUT",
     "DEFAULT_STEREO_BITRATE",
+    "DEFAULT_STEREO_MAX_WIDTH",
     "StereoVideoStreamer",
     "VideoStreamer",
     "VideoStreamerManager",
@@ -67,8 +74,10 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-#: Default maximum width (pixels per eye) of every stream.
+#: Default maximum width (pixels) of a mono stream.
 DEFAULT_MAX_WIDTH = 960
+#: Default maximum width (pixels per eye) of a stereo stream: a 16:9 pair side by side stays within H.264 level 3.1.
+DEFAULT_STEREO_MAX_WIDTH = 896
 #: Default maximum frame rate.
 DEFAULT_MAX_RATE = 30.0
 #: Default encoder target of a mono window, bits per second.
@@ -139,7 +148,7 @@ class _Window:
             self.width,
             self.height,
             stereo=stereo,
-            max_width=self.settings.get("max_width") or manager.max_width,
+            max_width=self.settings.get("max_width") or (manager.stereo_max_width if stereo else manager.max_width),
             max_rate=self.settings.get("max_rate") or manager.max_rate,
             bitrate=self.settings.get("bitrate") or (manager.stereo_bitrate if stereo else manager.bitrate),
         )
@@ -266,6 +275,7 @@ class VideoStreamerManager:
         server: the server to stream on instead of the process-wide one.
         port, tls: for the process-wide server if it is created here (default 8443 with TLS).
         max_width, max_rate, bitrate, stereo_bitrate: defaults for the windows of this manager.
+        stereo_max_width: default maximum width per eye of stereo windows (``max_width`` is for mono windows).
         pair_timeout: seconds an image of one eye waits for the other eye's image.
     """
 
@@ -281,10 +291,12 @@ class VideoStreamerManager:
         bitrate: int = DEFAULT_BITRATE,
         stereo_bitrate: int = DEFAULT_STEREO_BITRATE,
         pair_timeout: float = DEFAULT_PAIR_TIMEOUT,
+        stereo_max_width: int = DEFAULT_STEREO_MAX_WIDTH,
     ) -> None:
         self.ip_addr = ip_addr
         self.server = server if server is not None else get_server(ip_addr, port, tls=tls)
         self.max_width = max_width
+        self.stereo_max_width = stereo_max_width
         self.max_rate = max_rate
         self.bitrate = bitrate
         self.stereo_bitrate = stereo_bitrate
@@ -365,7 +377,7 @@ class VideoStreamerManager:
                 width,
                 height,
                 stereo=True,
-                max_width=max_width or self.max_width,
+                max_width=max_width or self.stereo_max_width,
                 max_rate=max_rate or self.max_rate,
                 bitrate=bitrate or self.stereo_bitrate,
             )

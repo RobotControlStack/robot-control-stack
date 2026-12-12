@@ -158,6 +158,25 @@ def test_stream_eye(topic: str, expected: tuple[str, str]):
     assert video_streamer.stream_eye(topic) == expected
 
 
+@pytest.mark.parametrize("camera", [(1280, 720), (1920, 1080), (2208, 1242)])
+def test_default_stereo_windows_stay_within_the_h264_level_browsers_negotiate(
+    server: WebXRServer, camera: tuple[int, int]
+):
+    """Browsers answer H.264 offers with level 3.1; the default stereo track (two pictures side by side) of a
+    16:9 camera (ZED HD720, HD1080, 2K) must fit it. Before, 960 per eye gave 1920x540, level 3.2."""
+    from rcs_webxr.webrtc import BROWSER_H264_LEVEL, h264_level
+
+    manager = VideoStreamerManager(server=server)
+    manager.create_streamer("head_camera_left", *camera)
+    manager.create_streamer("head_camera_right", *camera)
+    explicit = manager.create_stereo_streamer("zed", *camera)
+    for name in ("head", "zed"):
+        [window] = [w for w in server.video.windows() if w.name == name]
+        assert window.stereo
+        rate = explicit.config.max_rate if explicit.config is not None else 30.0
+        assert h264_level(2 * window.width, window.height, rate) <= BROWSER_H264_LEVEL, window
+
+
 def test_left_and_right_topics_form_one_stereo_window(server: WebXRServer):
     manager = VideoStreamerManager(server=server)
     left = manager.create_streamer("head_camera_left", 1280, 720)
@@ -170,7 +189,8 @@ def test_left_and_right_topics_form_one_stereo_window(server: WebXRServer):
 
     right = manager.create_streamer("head_camera_right", 1280, 720)
     [window] = server.video.windows()
-    assert (window.name, window.stereo, window.width, window.height) == ("head", True, 960, 540)
+    # 896 per eye: the pair side by side (1792x504) stays within H.264 level 3.1, which browsers negotiate
+    assert (window.name, window.stereo, window.width, window.height) == ("head", True, 896, 504)
     assert right.config is not None and right.config.bitrate == 3_000_000
     assert left.config == right.config
     left.update_cv_image(marked(10, 1280, 720))

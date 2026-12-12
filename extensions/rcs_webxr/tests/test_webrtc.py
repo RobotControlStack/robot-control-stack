@@ -21,6 +21,7 @@ from rcs_webxr.webrtc import (
     VideoFeed,
     compose_frame,
     default_stream_config,
+    h264_level,
     negotiated_codecs,
     output_size,
 )
@@ -253,6 +254,44 @@ def test_feed_paces_at_max_rate_and_repeats_the_last_image():
         await feed.aclose()
 
     run(main)
+
+
+@pytest.mark.parametrize(
+    ("size", "rate", "level"),
+    [
+        ((640, 360), 30.0, 30),
+        ((960, 540), 30.0, 31),
+        ((1280, 720), 30.0, 31),
+        ((1792, 504), 30.0, 31),  # the default stereo window: two 896x504 pictures
+        ((1920, 540), 30.0, 32),  # two 960x540 pictures: above what browsers negotiate
+        ((1280, 720), 60.0, 32),
+        ((1920, 1080), 30.0, 40),
+    ],
+)
+def test_h264_level_is_the_level_x264_writes(size: tuple[int, int], rate: float, level: int):
+    """``h264_level`` agrees with the level_idc in the SPS that the encoder writes (x264 picks the lowest level)."""
+    encoder = VideoEncoder(H264, 2_000_000, rate)
+    frame = compose_frame([np.zeros((size[1], size[0], 3), dtype=np.uint8)], size)
+    frame.pts = 0
+    data = b"".join(bytes(p) for p in encoder.encode(frame, keyframe=True))
+    sps = data.find(b"\x00\x00\x01\x67")
+    assert sps >= 0
+    profile_idc, constraints, level_idc = data[sps + 4 : sps + 7]
+    assert (profile_idc, constraints & 0x40) == (66, 0x40)  # Constrained Baseline
+    assert level_idc == level == h264_level(*size, rate)
+
+
+def test_a_stream_above_the_negotiated_h264_level_is_logged(caplog: pytest.LogCaptureFixture):
+    encoder = VideoEncoder(H264, 2_000_000, 30.0)
+    for size in ((1792, 504), (1920, 540)):
+        frame = compose_frame([np.zeros((size[1], size[0], 3), dtype=np.uint8)], size)
+        frame.pts = 0
+        encoder.encode(frame)
+    warnings = [r.getMessage() for r in caplog.records if "H.264 level" in r.getMessage()]
+    assert warnings == [
+        "1920x540 at 30 fps needs H.264 level 3.2, above the level 3.1 browsers negotiate; headset decoders may "
+        "refuse it, use a smaller max_width or max_rate"
+    ]
 
 
 def test_feed_stops_repeating_a_stale_image_and_restarts_with_a_keyframe():

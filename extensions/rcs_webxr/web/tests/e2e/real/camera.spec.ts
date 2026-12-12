@@ -107,6 +107,24 @@ test.describe("camera windows from the Python server", () => {
     expect(eyes[1]?.viewport[0]).toBeGreaterThan(0);
   });
 
+  test("the default stereo size of a 1280x720 camera (896x504 per eye, H.264 level 3.1) decodes in Chromium", async ({ page, backend }) => {
+    skipWithoutLan(backend);
+    // a ZED-like 1280x720 per eye; the manager scales it to its default maximum stereo width of 896 per eye
+    await backend.request("video_add", { name: "head", kind: "stereo", width: 1280, height: 720 });
+    await openReal(page, backend);
+    const info = await waitForFrames(page, "head", 10);
+    expect(info.videoSize).toEqual([1792, 504]);
+    await expectColors(page, "head", CENTRE_POINTS, [PY_COLORS.red, PY_COLORS.red, PY_COLORS.red]);
+    const [inbound] = await inboundVideo(page);
+    expect(inbound?.mimeType).toBe("video/H264");
+    expect(inbound?.frameWidth).toBe(1792);
+    // what Chromium answered: Constrained Baseline level 3.1, which the stream now stays within
+    expect(inbound?.fmtp).toContain("profile-level-id=42e01f");
+    // the negotiated H.264 parameters, for the record (see the findings on profile-level-id)
+    test.info().annotations.push({ type: "h264-fmtp", description: String(inbound?.fmtp) });
+    test.info().annotations.push({ type: "decoder", description: String(inbound?.decoder) });
+  });
+
   test("a window added later is offered again; the first keeps playing", async ({ page, backend }) => {
     skipWithoutLan(backend);
     await backend.request("video_add", { name: "wrist", kind: "mono", width: 320, height: 240 });
