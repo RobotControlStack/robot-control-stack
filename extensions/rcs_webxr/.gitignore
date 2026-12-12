@@ -13,3 +13,8 @@ web/.vitest/
 
 # the root .gitignore ignores video*; the protocol fixtures must be tracked
 !protocol/fixtures/**
+
+# the root .gitignore ignores video*; these sources must be tracked
+!src/rcs_webxr/video.py
+!src/rcs_webxr/core/video_streamer.py
+!tests/test_video*.py
