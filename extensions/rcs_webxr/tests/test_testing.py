@@ -357,3 +357,46 @@ def test_received_info_matches_server(make_server: MakeServer):
     with FakeHeadset(server) as headset:
         wait_until(lambda: infos)
         assert infos[0].client_id == headset.client_id
+
+
+def test_streaming_sends_the_current_state_continuously(make_server: MakeServer):
+    server = make_server()
+    inputs = collect(server, protocol.Input)
+    with FakeHeadset(server) as headset:
+        with pytest.raises(ValueError, match="rate"):
+            headset.start_streaming(0)
+        headset.start_streaming(rate=500)
+        assert headset.streaming
+        headset.wait_inputs(5)
+        headset.set_hand("right", send=False, index_trigger=1.0)
+        headset.wait_inputs(3)
+        headset.send_input()  # from the test thread at the same time: seq stays consistent
+        headset.start_streaming(rate=500)  # restarting replaces the running stream
+        headset.wait_inputs(3)
+        headset.stop_streaming()
+        assert not headset.streaming
+        headset.stop_streaming()  # no-op
+        count = headset._input_seq
+        wait_until(lambda: len(inputs) == count)
+        headset.start_streaming(rate=500)
+        headset.wait_inputs(2)
+    assert not headset.streaming  # close() stopped it
+    datas = [m.to_controller_data() for m in inputs if isinstance(m, protocol.Input)]
+    assert [d.seq for d in datas[:count]] == list(range(count))
+    assert datas[0].right.index_trigger == 0.0
+    assert datas[count - 1].right.index_trigger == 1.0
+
+
+def test_streaming_ends_when_the_server_closes_the_connection(make_server: MakeServer):
+    server = make_server()
+    headset = FakeHeadset(server)
+    headset.start_streaming(rate=200)
+    headset.wait_inputs(2)
+    server.stop()
+    headset.wait_closed()
+    wait_until(lambda: not headset.streaming)
+    with pytest.raises(TimeoutError):
+        headset.wait_inputs(1, timeout=0.05)
+    headset.close()
+    with pytest.raises(RuntimeError, match="not connected"):
+        headset.start_streaming()

@@ -30,6 +30,12 @@ Example::
 The public methods are meant to be called from one test thread. The connection runs in a private asyncio
 event loop thread (so that all socket I/O, also TLS, happens in one thread); it records received messages,
 and the ``wait_for`` methods block until something arrives.
+
+Like the browser during an XR session, the headset can also send its current state continuously:
+:meth:`FakeHeadset.start_streaming` sends ``input`` at a fixed rate from a background thread until
+:meth:`FakeHeadset.stop_streaming` or :meth:`FakeHeadset.close`. Change the state meanwhile with ``send=False``
+(``set_hand(..., send=False)``, ``set_buttons(..., send=False)``); the next message carries it. This is what a
+reader that treats a pause in ``input`` as "no data" (``MetaQuest3`` after 0.2 s) needs.
 """
 
 import asyncio
@@ -181,6 +187,9 @@ class FakeHeadset:
         self._cond = threading.Condition()
         self._input_seq = 0
         self._ping_seq = 0
+        self._send_lock = threading.Lock()
+        self._streamer: threading.Thread | None = None
+        self._stop_streaming = threading.Event()
 
         # recorded, guarded by _cond
         self.welcome: protocol.Welcome | None = None
@@ -315,7 +324,8 @@ class FakeHeadset:
         self._receiver = asyncio.run_coroutine_threadsafe(self._receive_loop(), self._loop)
 
     def close(self, code: int = 1000, reason: str = "") -> None:
-        """Closes the connection and stops its thread. Idempotent."""
+        """Closes the connection and stops its thread (and streaming). Idempotent."""
+        self.stop_streaming()
         ws = self._ws
         if ws is not None:
             with contextlib.suppress(Exception):
@@ -567,11 +577,63 @@ class FakeHeadset:
     def send_input(self, data: ControllerData | None = None) -> ControllerData:
         """Sends ``data`` (default: the current controller state) as ``input``, with this connection's next
         ``seq`` and the current headset time. Returns what was sent."""
-        source = self.controller if data is None else data
-        sent = replace(source, timestamp=self.clock(), seq=self._input_seq)
-        self.send(protocol.Input.from_controller_data(sent))
-        self._input_seq += 1
+        with self._send_lock:
+            source = self.controller if data is None else data
+            sent = replace(source, timestamp=self.clock(), seq=self._input_seq)
+            self.send(protocol.Input.from_controller_data(sent))
+            self._input_seq += 1
         return sent
+
+    def start_streaming(self, rate: float = 72.0) -> None:
+        """Sends the current controller state at ``rate`` Hz from a background thread (see the module docs).
+
+        Ends with :meth:`stop_streaming`, :meth:`close` or when the connection closes.
+        """
+        if rate <= 0:
+            msg = f"rate must be positive, got {rate}"
+            raise ValueError(msg)
+        self._require_ws()
+        self.stop_streaming()
+        self._stop_streaming.clear()
+        period = 1.0 / rate
+
+        def run() -> None:
+            next_time = time.monotonic()
+            while not self._stop_streaming.is_set():
+                try:
+                    self.send_input()
+                except Exception:  # the connection is gone (closed, timed out, loop stopped)
+                    return
+                next_time += period
+                self._stop_streaming.wait(max(0.0, next_time - time.monotonic()))
+
+        self._streamer = threading.Thread(target=run, name=f"{self.name}-stream", daemon=True)
+        self._streamer.start()
+
+    def stop_streaming(self) -> None:
+        """Stops :meth:`start_streaming`; a no-op if it is not running."""
+        streamer, self._streamer = self._streamer, None
+        if streamer is not None:
+            self._stop_streaming.set()
+            streamer.join(self.timeout)
+
+    @property
+    def streaming(self) -> bool:
+        return self._streamer is not None and self._streamer.is_alive()
+
+    def wait_inputs(self, count: int = 1, timeout: float | None = None) -> None:
+        """Waits until ``count`` more ``input`` messages have been sent (by the streaming thread)."""
+        with self._send_lock:
+            target = self._input_seq + count
+        deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
+        while True:
+            with self._send_lock:
+                if self._input_seq >= target:
+                    return
+            if time.monotonic() > deadline:
+                msg = f"{count} input messages were not sent in time"
+                raise TimeoutError(msg)
+            time.sleep(0.002)
 
     def set_hand(self, hand: HandName, *, send: bool = True, **fields: Any) -> ControllerData:
         """Changes fields of one hand of the current state (``pos``, ``rot``, ``index_trigger``, ``tracked``, ...)
