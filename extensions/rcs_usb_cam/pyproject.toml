@@ -7,7 +7,7 @@ name = "rcs_usb_cam"
 version = "0.7.4"
 description = "RCS USB Camera module"
 readme = "README.md"
-license = "AGPL-3.0-or-later"
+license = "Apache-2.0"
 dependencies = ["rcs-core>=0.7.4", "opencv-python~=4.10.0"]
 maintainers = [
   { name = "Tobias Juelg", email = "tobias.juelg@utn.de" },

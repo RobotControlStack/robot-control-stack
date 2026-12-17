@@ -19,7 +19,7 @@ authors = [
   { name = "Tobias Juelg", email = "tobias.juelg@utn.de" },
 ]
 requires-python = ">=3.11"
-license = "AGPL-3.0-or-later"
+license = "Apache-2.0"
 
 [project.entry-points."rcs.grippers"]
 Robotiq2F85 = "rcs_robotiq2f85.creators:create_gripper"

@@ -14,7 +14,7 @@ dependencies = [
   "numpy",
 ]
 readme = "README.md"
-license = "AGPL-3.0-or-later"
+license = "Apache-2.0"
 maintainers = [
   { name = "Tobias Juelg", email = "tobias.juelg@utn.de" },
 ]
