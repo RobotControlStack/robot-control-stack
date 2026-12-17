@@ -83,6 +83,7 @@ jobs:
       matrix:
         extension:
           - rcs_digit
+          - rcs_elrobot
           - rcs_flexiv
           - rcs_realsense
           - rcs_robotiq2f85
