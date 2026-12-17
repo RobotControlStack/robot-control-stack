@@ -26,6 +26,9 @@ The ID can be both a single integer passed as a string, i.e. str(0), str(1), or 
 class USBCameraConfig(common.BaseCameraConfig):
     color_intrinsics: np.ndarray[tuple[typing.Literal[3], typing.Literal[4]], np.dtype[np.float64]] | None = None
     distortion_coeffs: np.ndarray[tuple[typing.Literal[5]], np.dtype[np.float64]] | None = None
+    # pixel format requested from the camera, None keeps the driver default. Without MJPG many UVC cameras fall
+    # back to uncompressed YUYV, which limits high resolutions to a few fps.
+    fourcc: str | None = "MJPG"
 
 
 class USBCameraSet(HardwareCamera):
@@ -65,6 +68,9 @@ class USBCameraSet(HardwareCamera):
             self._frame_buffer_lock[name] = threading.Lock()
             self._frame_buffer[name] = []
             cap = cv2.VideoCapture(camera.identifier)
+            # the format must be set before the resolution, otherwise V4L2 may ignore it
+            if camera.fourcc is not None:
+                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter.fourcc(*camera.fourcc))
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, camera.resolution_width)
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, camera.resolution_height)
             cap.set(cv2.CAP_PROP_FPS, camera.frame_rate)
@@ -85,6 +91,8 @@ class USBCameraSet(HardwareCamera):
         if not ret:
             err = f"Failed to read frame from camera {camera_name}"
             raise RuntimeError(err)
+        # OpenCV delivers BGR, RCS cameras deliver RGB
+        color_frame = cv2.cvtColor(color_frame, cv2.COLOR_BGR2RGB)
         with self._frame_buffer_lock[camera_name]:
             if len(self._frame_buffer[camera_name]) >= self.CALIBRATION_FRAME_SIZE:
                 self._frame_buffer[camera_name].pop(0)

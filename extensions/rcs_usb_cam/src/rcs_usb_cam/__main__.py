@@ -13,7 +13,7 @@ def _capture_identifier(identifier: str) -> str | int:
 
 
 def _display_frame(window_name: str, frame):
-    cv2.imshow(window_name, frame.camera.color.data)
+    cv2.imshow(window_name, frame.camera.color.data[:, :, ::-1])
 
 
 @usb_cam_app.command("rgb-view")
