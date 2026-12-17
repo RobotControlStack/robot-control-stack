@@ -12,7 +12,7 @@ dependencies = [
   "mujoco-tacto@git+https://github.com/utn-air/mujoco-tacto.git@main",
 ]
 readme = "README.md"
-license = "AGPL-3.0-or-later"
+license = "Apache-2.0"
 maintainers = [
   { name = "Tobias Juelg", email = "tobias.juelg@utn.de" },
   { name = "Seongjin Bien", email = "seongjin.bien@utn.de" },

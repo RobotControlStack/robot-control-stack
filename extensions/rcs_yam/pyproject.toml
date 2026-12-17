@@ -13,7 +13,7 @@ dependencies = [
   "i2rt @ git+https://github.com/i2rt-robotics/i2rt@main", # tested commit: b9d8704c593aee4ef129d644f881564b8f2c4f6b
 ]
 readme = "README.md"
-license = "AGPL-3.0-or-later"
+license = "Apache-2.0"
 maintainers = [
   { name = "Tobias Juelg", email = "tobias.juelg@utn.de" },
 ]

@@ -1,6 +1,6 @@
 # Third-Party Asset Licenses
 
-The source code in this repository remains licensed under the AGPL-3.0 license in [LICENSE](LICENSE), unless stated otherwise.
+The source code in this repository is licensed under the Apache License 2.0 in [LICENSE](LICENSE), unless stated otherwise.
 
 Some files in `assets/` are third-party robot or sensor assets that are redistributed under their original upstream licenses. This file records the notices that apply to the third-party asset subset currently shipped in this repository.
 
@@ -46,7 +46,7 @@ The following directories contain third-party assets:
   Origin: D405 wrist mount of i2rt's YAM station model (`i2rt/robot_models/station/assets/d405_wrist_linear_4310.stl`), with the camera body removed
   License: MIT license reproduced below
 
-All other repository contents, including original RCS source code and RCS-authored assets, remain under AGPL-3.0 unless another file explicitly states otherwise.
+All other repository contents, including original RCS source code and RCS-authored assets, are licensed under the Apache License 2.0 unless another file explicitly states otherwise.
 
 ## Apache License 2.0
 

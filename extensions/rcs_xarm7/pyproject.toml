@@ -8,7 +8,7 @@ version = "0.7.4"
 description = "RCS xArm7 module"
 dependencies = ["rcs-core>=0.7.4", "xarm-python-sdk==1.17.0"]
 readme = "README.md"
-license = "AGPL-3.0-or-later"
+license = "Apache-2.0"
 maintainers = [
   { name = "Tobias Juelg", email = "tobias.juelg@utn.de" },
   { name = "Ken Nakahara", email = "knakahara@lasr.org" },

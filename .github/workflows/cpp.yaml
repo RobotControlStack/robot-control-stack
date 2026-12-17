@@ -19,7 +19,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-apt-
       - name: Install dependencies
-        run: sudo apt install $(cat debian_deps.txt)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $(cat debian_deps.txt)
       - name: Set up Python 3.11
         id: setup-python
         uses: actions/setup-python@v5
@@ -49,7 +51,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-apt-
       - name: Install dependencies
-        run: sudo apt install $(cat debian_deps.txt)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $(cat debian_deps.txt)
       - name: Set up Python 3.11
         id: setup-python
         uses: actions/setup-python@v5

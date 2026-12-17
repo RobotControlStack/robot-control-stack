@@ -17,9 +17,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install CPP dependencies
-        run: sudo apt install $(cat debian_deps.txt)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $(cat debian_deps.txt)
       - name: Install virtual frame buffer tool
-        run: sudo apt install xvfb
+        run: sudo apt-get install -y xvfb
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
@@ -104,7 +106,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-apt-
       - name: Install dependencies
-        run: sudo apt install $(cat debian_deps.txt)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $(cat debian_deps.txt)
       - name: Set up Python 3.11
         id: setup-python
         uses: actions/setup-python@v5
@@ -143,14 +147,16 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-apt-
       - name: Install virtual frame buffer tool
-        run: sudo apt install xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
       - name: Install potential debian deps
         run: |
           if [ -f extensions/${{ matrix.extension }}/debian_deps.txt ]; then
-            sudo apt install $(cat extensions/${{ matrix.extension }}/debian_deps.txt)
+            sudo apt-get install -y $(cat extensions/${{ matrix.extension }}/debian_deps.txt)
           fi
       - name: Install dependencies
-        run: sudo apt install $(cat debian_deps.txt)
+        run: sudo apt-get install -y $(cat debian_deps.txt)
       - name: Set up Python 3.11
         id: setup-python
         uses: actions/setup-python@v5
