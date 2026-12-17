@@ -313,6 +313,7 @@ class RobotState:
     def __init__(self) -> None: ...
 
 class RobotType:
+    ElRobot: typing.ClassVar[RobotType]  # value = <RobotType: ElRobot>
     FR3: typing.ClassVar[RobotType]  # value = <RobotType: FR3>
     Panda: typing.ClassVar[RobotType]  # value = <RobotType: Panda>
     Rizon4S: typing.ClassVar[RobotType]  # value = <RobotType: Rizon4S>

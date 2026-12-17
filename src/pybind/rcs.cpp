@@ -416,7 +416,8 @@ Args:
       .def_readonly_static("UR5e", &rcs::common::RobotType::UR5e)
       .def_readonly_static("SO101", &rcs::common::RobotType::SO101)
       .def_readonly_static("Yam", &rcs::common::RobotType::Yam)
-      .def_readonly_static("Rizon4S", &rcs::common::RobotType::Rizon4S);
+      .def_readonly_static("Rizon4S", &rcs::common::RobotType::Rizon4S)
+      .def_readonly_static("ElRobot", &rcs::common::RobotType::ElRobot);
 
   py::enum_<rcs::common::RobotPlatform>(common, "RobotPlatform")
       .value("HARDWARE", rcs::common::RobotPlatform::HARDWARE)
