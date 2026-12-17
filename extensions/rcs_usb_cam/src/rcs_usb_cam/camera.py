@@ -55,6 +55,8 @@ class USBCameraSet(HardwareCamera):
         self.calibration_strategy = calibration_strategy
         self._camera_names = list(self.cameras.keys())
         self._captures: dict[str, cv2.VideoCapture] = {}
+        # serializes cap.read() with cap.release(), freeing a capture during a read crashes OpenCV
+        self._capture_lock = threading.Lock()
         self._logger = logging.getLogger(__name__)
         self._logger.info("USBCamera initialized with cameras: %s", self._camera_names)
         self._logger.info(
@@ -85,9 +87,13 @@ class USBCameraSet(HardwareCamera):
         return self._camera_names
 
     def poll_frame(self, camera_name: str) -> Frame:
-        cap = self._captures[camera_name]
         timestamp = datetime.datetime.now().timestamp()
-        ret, color_frame = cap.read()
+        with self._capture_lock:
+            cap = self._captures.get(camera_name)
+            if cap is None:
+                err = f"Camera {camera_name} is closed"
+                raise RuntimeError(err)
+            ret, color_frame = cap.read()
         if not ret:
             err = f"Failed to read frame from camera {camera_name}"
             raise RuntimeError(err)
@@ -116,9 +122,10 @@ class USBCameraSet(HardwareCamera):
         return Frame(camera=cf, avg_timestamp=timestamp)
 
     def close(self):
-        for cap in self._captures.values():
-            cap.release()
-        self._captures = {}
+        with self._capture_lock:
+            for cap in self._captures.values():
+                cap.release()
+            self._captures = {}
 
     def config(self, camera_name: str) -> USBCameraConfig:
         return self.cameras[camera_name]

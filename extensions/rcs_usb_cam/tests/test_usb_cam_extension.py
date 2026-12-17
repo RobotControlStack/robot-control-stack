@@ -1,3 +1,5 @@
+import threading
+
 import cv2
 import numpy as np
 import pytest
@@ -65,3 +67,46 @@ def test_frames_are_rgb():
     frame = camera.poll_frame("cam")
     np.testing.assert_array_equal(frame.camera.color.data, BGR_FRAME[:, :, ::-1])
     camera.close()
+
+
+def test_close_waits_for_a_read_in_progress(fake_capture):
+    camera = open_camera()
+    cap = fake_capture[0]
+    reading = threading.Event()
+    finish_read = threading.Event()
+    state = {"reading": False, "released_during_read": False}
+
+    def slow_read():
+        state["reading"] = True
+        reading.set()
+        finish_read.wait(5)
+        state["reading"] = False
+        return True, BGR_FRAME.copy()
+
+    def release():
+        state["released_during_read"] = state["reading"]
+
+    cap.read = slow_read
+    cap.release = release
+    poller = threading.Thread(target=camera.poll_frame, args=("cam",))
+    poller.start()
+    assert reading.wait(5)
+    closer = threading.Thread(target=camera.close)
+    closer.start()
+    closer.join(0.1)
+    assert closer.is_alive()  # close() blocks until the read is done
+    finish_read.set()
+    closer.join(5)
+    poller.join(5)
+    assert not closer.is_alive()
+    assert not poller.is_alive()
+    assert state["released_during_read"] is False
+    assert camera._captures == {}
+
+
+@pytest.mark.usefixtures("fake_capture")
+def test_poll_frame_after_close_raises():
+    camera = open_camera()
+    camera.close()
+    with pytest.raises(RuntimeError, match="closed"):
+        camera.poll_frame("cam")
