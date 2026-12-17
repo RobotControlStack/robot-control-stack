@@ -11,6 +11,7 @@ rcs_xarm7
 rcs_ur5e
 rcs_so101
 rcs_yam
+rcs_elrobot
 rcs_flexiv
 rcs_realsense
 rcs_digit
