@@ -13,11 +13,16 @@ class FakeVideoCapture:
     def __init__(self, identifier):
         self.identifier = identifier
         self.set_calls: list[tuple[int, float]] = []
+        self.released = False
         CAPTURES.append(self)
 
     def set(self, prop: int, value: float) -> bool:
         self.set_calls.append((prop, value))
         return True
+
+    def get(self, prop: int) -> float:
+        # the requested mode, unless DELIVERED overrides it for this device
+        return DELIVERED.get(self.identifier, {}).get(prop, dict(self.set_calls).get(prop, 0.0))
 
     def isOpened(self) -> bool:
         return True
@@ -26,15 +31,18 @@ class FakeVideoCapture:
         return True, BGR_FRAME.copy()
 
     def release(self):
-        pass
+        self.released = True
 
 
 CAPTURES: list[FakeVideoCapture] = []
+# property values a device reports in place of the requested ones, by identifier
+DELIVERED: dict[str, dict[int, float]] = {}
 
 
 @pytest.fixture()
 def fake_capture(monkeypatch):
     CAPTURES.clear()
+    DELIVERED.clear()
     monkeypatch.setattr(cv2, "VideoCapture", FakeVideoCapture)
     return CAPTURES
 
@@ -110,3 +118,52 @@ def test_poll_frame_after_close_raises():
     camera.close()
     with pytest.raises(RuntimeError, match="closed"):
         camera.poll_frame("cam")
+
+
+def mode(width: float, height: float, fps: float) -> dict[int, float]:
+    return {cv2.CAP_PROP_FRAME_WIDTH: width, cv2.CAP_PROP_FRAME_HEIGHT: height, cv2.CAP_PROP_FPS: fps}
+
+
+def two_cameras() -> USBCameraSet:
+    cameras = {
+        name: USBCameraConfig(identifier=f"/dev/{name}", resolution_width=1280, resolution_height=720, frame_rate=30)
+        for name in ("top", "wrist")
+    }
+    return USBCameraSet(cameras=cameras)
+
+
+@pytest.mark.parametrize(
+    ("delivered", "message"),
+    [
+        (mode(1920, 1080, 30), "Camera wrist delivers 1920x1080 at 30 fps, requested 1280x720 at 30 fps."),
+        (mode(1280, 720, 5), "Camera wrist delivers 1280x720 at 5 fps, requested 1280x720 at 30 fps."),
+        (mode(640, 480, 0), "Camera wrist delivers 640x480, requested 1280x720 at 30 fps."),
+    ],
+)
+def test_other_mode_raises_and_releases_the_cameras(fake_capture, delivered, message):
+    DELIVERED["/dev/wrist"] = delivered
+    camera = two_cameras()
+    with pytest.raises(RuntimeError, match=message):
+        camera.open()
+    assert [cap.identifier for cap in fake_capture] == ["/dev/top", "/dev/wrist"]
+    assert all(cap.released for cap in fake_capture)
+    assert camera._captures == {}
+
+
+def test_requested_mode_opens(fake_capture):
+    # drivers may report a fractional frame rate
+    DELIVERED["/dev/wrist"] = mode(1280, 720, 29.97)
+    camera = two_cameras()
+    camera.open()
+    assert set(camera._captures) == {"top", "wrist"}
+    assert not any(cap.released for cap in fake_capture)
+    camera.close()
+
+
+def test_unknown_fps_is_not_checked(fake_capture):
+    DELIVERED["/dev/wrist"] = mode(1280, 720, 0)
+    camera = two_cameras()
+    camera.open()
+    assert set(camera._captures) == {"top", "wrist"}
+    assert not any(cap.released for cap in fake_capture)
+    camera.close()

@@ -78,7 +78,22 @@ class USBCameraSet(HardwareCamera):
             cap.set(cv2.CAP_PROP_FPS, camera.frame_rate)
 
             if not cap.isOpened():
+                self.close()
                 err = f"Could not open camera {name} with id {camera.identifier}"
+                raise RuntimeError(err)
+            # V4L2 silently switches to the nearest mode the camera supports, the frames would then not match the
+            # config and its intrinsics. Some drivers report 0 fps, then only the resolution is checked.
+            width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+            height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            fps = round(cap.get(cv2.CAP_PROP_FPS))
+            if (width, height) != (camera.resolution_width, camera.resolution_height) or (
+                fps > 0 and fps != camera.frame_rate
+            ):
+                cap.release()
+                self.close()
+                delivered = f"{width}x{height}" + (f" at {fps} fps" if fps > 0 else "")
+                requested = f"{camera.resolution_width}x{camera.resolution_height} at {camera.frame_rate} fps"
+                err = f"Camera {name} delivers {delivered}, requested {requested}. Request a mode the camera supports."
                 raise RuntimeError(err)
             self._captures[name] = cap
 
