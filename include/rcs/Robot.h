@@ -51,6 +51,7 @@ struct RobotType : public TypeBase<RobotType> {
   static const RobotType SO101;
   static const RobotType Yam;
   static const RobotType Rizon4S;
+  static const RobotType ElRobot;
 };
 inline const RobotType RobotType::FR3{"FR3"};
 inline const RobotType RobotType::Panda{"Panda"};
@@ -59,6 +60,7 @@ inline const RobotType RobotType::UR5e{"UR5e"};
 inline const RobotType RobotType::SO101{"SO101"};
 inline const RobotType RobotType::Yam{"Yam"};
 inline const RobotType RobotType::Rizon4S{"Rizon4S"};
+inline const RobotType RobotType::ElRobot{"ElRobot"};
 
 struct RobotConfig {
   RobotType robot_type = RobotType::FR3;
@@ -93,6 +95,7 @@ struct GripperType : public TypeBase<GripperType> {
   static const GripperType SO101;
   static const GripperType Yam;
   static const GripperType FlexivGrav;
+  static const GripperType ElRobot;
 };
 inline const GripperType GripperType::FrankaHand{"FrankaHand"};
 inline const GripperType GripperType::PandaHand{"PandaHand"};
@@ -104,6 +107,7 @@ inline const GripperType GripperType::Robotiq2F85UR{"Robotiq2F85UR"};
 inline const GripperType GripperType::SO101{"SO101"};
 inline const GripperType GripperType::Yam{"Yam"};
 inline const GripperType GripperType::FlexivGrav{"FlexivGrav"};
+inline const GripperType GripperType::ElRobot{"ElRobot"};
 
 struct GripperConfig {
   GripperType gripper_type = GripperType::FrankaHand;

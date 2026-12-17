@@ -416,7 +416,8 @@ Args:
       .def_readonly_static("UR5e", &rcs::common::RobotType::UR5e)
       .def_readonly_static("SO101", &rcs::common::RobotType::SO101)
       .def_readonly_static("Yam", &rcs::common::RobotType::Yam)
-      .def_readonly_static("Rizon4S", &rcs::common::RobotType::Rizon4S);
+      .def_readonly_static("Rizon4S", &rcs::common::RobotType::Rizon4S)
+      .def_readonly_static("ElRobot", &rcs::common::RobotType::ElRobot);
 
   py::enum_<rcs::common::RobotPlatform>(common, "RobotPlatform")
       .value("HARDWARE", rcs::common::RobotPlatform::HARDWARE)
@@ -477,7 +478,8 @@ Args:
                            &rcs::common::GripperType::Robotiq2F85UR)
       .def_readonly_static("SO101", &rcs::common::GripperType::SO101)
       .def_readonly_static("Yam", &rcs::common::GripperType::Yam)
-      .def_readonly_static("FlexivGrav", &rcs::common::GripperType::FlexivGrav);
+      .def_readonly_static("FlexivGrav", &rcs::common::GripperType::FlexivGrav)
+      .def_readonly_static("ElRobot", &rcs::common::GripperType::ElRobot);
 
   rcs::common::GripperConfig default_gripper_config;
   py::class_<rcs::common::GripperConfig>(common, "GripperConfig")

@@ -64,6 +64,14 @@ The arms stand 30 cm apart in y and are each tilted by 45 degrees about x away f
 2. go to [`rizon.py`](rizon.py), set `ROBOT_INSTANCE = RobotPlatform.HARDWARE`, the serial numbers in `ROBOT_SN` and the tool name of the gripper, or keep `RobotPlatform.SIMULATION` to try it in sim first (`rcs/rizon4s_duo`)
 3. if your arms are mounted differently, adapt `ROBOT_TO_SHARED_BASE_FRAME` in the script
 
+## Teleoperation of an ElRobot with its leader arm
+[`elrobot.py`](elrobot.py) drives an [ElRobot](https://robotcontrolstack.org/extensions/rcs_elrobot) from its leader arm, in simulation or on hardware. Run all commands from the repository root.
+1. install the [ElRobot extension](https://robotcontrolstack.org/extensions/rcs_elrobot) and pynput (`pip install pynput`)
+2. export both calibrations from NormaCore's station, then stop the station: `st3215-export-calibration --out calibration --name <FOLLOWER_SERIAL>=elrobot --name <LEADER_SERIAL>=elrobot_leader`
+3. go to [`elrobot.py`](elrobot.py) and set `LEADER_PORT`. For hardware set `ROBOT_INSTANCE = RobotPlatform.HARDWARE` and `FOLLOWER_PORT`. For the wrist camera see [Wrist camera](../../extensions/rcs_elrobot/README.md#wrist-camera)
+4. run `python examples/teleop/elrobot.py`, or `python examples/teleop/elrobot.py --record` to record every episode to `DATASET_PATH`
+5. press `s` to sync the follower to the leader (3 s) and follow, `r` to mark a failure and reset, Ctrl+C once to end (on hardware the arm sinks to rest over 3 s first)
+
 ## Teleoperation with Franka GELLO Duo
 Teleoperate your Franka Duo using the [Franka GELLO Duo](https://franka.de/de-de/product-prototypes).
 Install dependencies via
