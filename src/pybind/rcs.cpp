@@ -478,7 +478,8 @@ Args:
                            &rcs::common::GripperType::Robotiq2F85UR)
       .def_readonly_static("SO101", &rcs::common::GripperType::SO101)
       .def_readonly_static("Yam", &rcs::common::GripperType::Yam)
-      .def_readonly_static("FlexivGrav", &rcs::common::GripperType::FlexivGrav);
+      .def_readonly_static("FlexivGrav", &rcs::common::GripperType::FlexivGrav)
+      .def_readonly_static("ElRobot", &rcs::common::GripperType::ElRobot);
 
   rcs::common::GripperConfig default_gripper_config;
   py::class_<rcs::common::GripperConfig>(common, "GripperConfig")

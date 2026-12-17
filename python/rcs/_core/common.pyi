@@ -108,6 +108,7 @@ class GripperState:
     def __init__(self) -> None: ...
 
 class GripperType:
+    ElRobot: typing.ClassVar[GripperType]  # value = <GripperType: ElRobot>
     FlexivGrav: typing.ClassVar[GripperType]  # value = <GripperType: FlexivGrav>
     FrankaHand: typing.ClassVar[GripperType]  # value = <GripperType: FrankaHand>
     PandaHand: typing.ClassVar[GripperType]  # value = <GripperType: PandaHand>

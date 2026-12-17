@@ -95,6 +95,7 @@ struct GripperType : public TypeBase<GripperType> {
   static const GripperType SO101;
   static const GripperType Yam;
   static const GripperType FlexivGrav;
+  static const GripperType ElRobot;
 };
 inline const GripperType GripperType::FrankaHand{"FrankaHand"};
 inline const GripperType GripperType::PandaHand{"PandaHand"};
@@ -106,6 +107,7 @@ inline const GripperType GripperType::Robotiq2F85UR{"Robotiq2F85UR"};
 inline const GripperType GripperType::SO101{"SO101"};
 inline const GripperType GripperType::Yam{"Yam"};
 inline const GripperType GripperType::FlexivGrav{"FlexivGrav"};
+inline const GripperType GripperType::ElRobot{"ElRobot"};
 
 struct GripperConfig {
   GripperType gripper_type = GripperType::FrankaHand;
