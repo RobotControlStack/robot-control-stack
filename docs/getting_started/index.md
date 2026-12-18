@@ -6,8 +6,8 @@ We build and test RCS on the latest Debian and on the latest Ubuntu LTS.
 
 ```{note}
 **Platform support:** The core package `rcs-core` (MuJoCo simulation + Python API)
-is supported on **Linux and macOS** (Apple Silicon / arm64). The hardware
-extensions are **Linux only**.
+is supported on **Linux (x86_64 and aarch64) and macOS** (Apple Silicon /
+arm64). The hardware extensions are **Linux only**.
 ```
 
 ### Prerequisites
