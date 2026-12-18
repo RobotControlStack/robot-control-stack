@@ -88,8 +88,10 @@ before-build = "pip install --upgrade pip && pip install --group {package}/pypro
 environment = { SKBUILD_BUILD_DIR = "/tmp/rcs-build/{wheel_tag}" }
 
 [tool.cibuildwheel.linux]
-archs = ["x86_64"]
+# auto64: the 64 bit arch of the build machine (x86_64 or aarch64), override with --archs / CIBW_ARCHS_LINUX
+archs = ["auto64"]
 manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
 before-all = "yum install -y epel-release && yum install -y libXi-devel libXcursor-devel libXinerama-devel libXrandr-devel glfw-devel"
 repair-wheel-command = "auditwheel repair -w {dest_dir} {wheel} --exclude libmujoco.so.4.0.1 --exclude libpinocchio_default.so.3.7.0 --exclude libpinocchio_parsers.so.3.7.0"
 
