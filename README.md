@@ -123,7 +123,7 @@ if __name__ == "__main__":
 > **Note:** This and other examples can be found in the [`examples/`]() folder.
 
 ## 🛠️ Installation
-* *Platform support: The core package `rcs-core` (MuJoCo simulation + Python API) is supported on **Linux and macOS** (Apple Silicon / arm64). The hardware extensions are **Linux only**.*
+* *Platform support: The core package `rcs-core` (MuJoCo simulation + Python API) is supported on **Linux (x86_64 and aarch64) and macOS** (Apple Silicon / arm64). The hardware extensions are **Linux only**.*
 * *Python support: RCS and all extensions require Python >= 3.11.; some extensions may require specific python versions which are documented in the extensions' pyproject.toml.*
 ### Via PyPI/pip
 
