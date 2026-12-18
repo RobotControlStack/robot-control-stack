@@ -5,7 +5,7 @@
             "includePath": [
                 "${workspaceFolder}/**",
                 "/usr/include/eigen3",
-                "/usr/include/python3.11"
+                "/usr/include/python3.12"
             ],
             "defines": [],
             "compilerPath": "/usr/bin/clang",
