@@ -44,6 +44,34 @@ jobs:
       - name: Ensure all unittests(pytest) are passing
         run: xvfb-run make pytest
 
+  pythonpackage-linux-arm:
+    runs-on: ubuntu-24.04-arm
+    env:
+      CC: clang
+      CXX: clang++
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CPP dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $(cat debian_deps.txt) xvfb
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: upgrade pip
+        run: pip install --upgrade pip
+      - name: Install building dependencies
+        run: python -m pip install --group build_deps
+      - name: Install wheel
+        run: python -m pip install wheel
+      - name: Install the package
+        run: python -m pip install -ve . --group dev
+      - name: Ensure all unittests(pytest) are passing on aarch64
+        run: xvfb-run make pytest
+
   pythonpackage-macos:
     runs-on: macos-15
     env:
@@ -133,11 +161,14 @@ jobs:
     if: needs.check-paths.outputs.extensions_changed == 'true'
     strategy:
       matrix:
+        os:
+          - ubuntu-latest
+          - ubuntu-24.04-arm
         extension:
           - rcs_fr3
           - rcs_panda
           - rcs_so101
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Cache apt packages
