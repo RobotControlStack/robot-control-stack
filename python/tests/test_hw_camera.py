@@ -8,9 +8,13 @@ from rcs.camera.interface import CameraFrame, DataFrame, Frame
 
 
 class _FakeCamera:
+    def __init__(self, name: str = "cam", calibration_succeeds: bool = True):
+        self.name = name
+        self.calibration_succeeds = calibration_succeeds
+
     @property
     def camera_names(self) -> list[str]:
-        return ["cam"]
+        return [self.name]
 
     def open(self):
         pass
@@ -27,7 +31,7 @@ class _FakeCamera:
         return Frame(camera=CameraFrame(color=color), avg_timestamp=ts)
 
     def calibrate(self) -> bool:
-        return True
+        return self.calibration_succeeds
 
 
 def test_timestamp_lookup_before_the_buffer_is_full():
@@ -41,3 +45,12 @@ def test_timestamp_lookup_before_the_buffer_is_full():
     # only the filled slots are searched
     assert cameras.get_timestamp_frames(datetime.fromtimestamp(0)) is None
     assert cameras.get_timestamp_frames(datetime.now()) is cameras.get_latest_frames()
+
+
+def test_calibrate_reports_failure_of_any_camera():
+    ok = HardwareCameraSet([_FakeCamera("a"), _FakeCamera("b")], warm_up_disposal_frames=0)
+    assert ok.calibrate()
+    failing = HardwareCameraSet(
+        [_FakeCamera("a"), _FakeCamera("b", calibration_succeeds=False)], warm_up_disposal_frames=0
+    )
+    assert not failing.calibrate()
