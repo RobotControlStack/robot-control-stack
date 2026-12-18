@@ -10,7 +10,7 @@ readme = "README.md"
 license = "Apache-2.0"
 dependencies = [
   "rcs-core>=0.7.4",
-  "pyrealsense2~=2.55.1",
+  "pyrealsense2~=2.59.2",
   "pupil_apriltags",
   "diskcache",
 ]
