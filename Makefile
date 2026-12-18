@@ -9,6 +9,11 @@ PY_EXTENSIONS ?= rcs_digit rcs_flexiv rcs_realsense rcs_robotiq2f85 rcs_tilburg_
 CPP_EXTENSIONS ?= rcs_fr3 rcs_panda rcs_so101
 # set to pypi to publish to the real index
 PYPI_REPOSITORY ?= testpypi
+# architectures to build wheels for, comma separated, e.g. x86_64,aarch64
+# building for a foreign architecture (e.g. aarch64 on x86_64) runs emulated, see `make setupqemu`
+# restrict the python versions with CIBW_BUILD, e.g. make buildcorewheels ARCHS=aarch64 CIBW_BUILD="cp312-*"
+ARCHS ?= auto64
+CIBUILDWHEEL = cibuildwheel --platform auto --archs ${ARCHS}
 LINT_EXCLUDE_RUFF = --exclude examples/teleop/SimPublisher
 LINT_EXCLUDE_MYPY = 'build|examples/teleop/SimPublisher|examples/inference/franka.py'
 
@@ -76,9 +81,15 @@ bump:
 commit:
 	cz commit
 
+# registers qemu with the kernel to run aarch64 containers on x86_64 (needs privileged docker), lost on reboot.
+# Alternatively `sudo apt install qemu-user-static` registers it permanently (re-registered by systemd at boot).
+# Not needed on aarch64 machines or with Docker Desktop, which emulates foreign architectures itself.
+setupqemu:
+	docker run --privileged --rm tonistiigi/binfmt --install arm64
+
 buildcorewheels:
 	rm -rf ${CORE_WHEELHOUSE}
-	cibuildwheel --platform auto --output-dir ${CORE_WHEELHOUSE} .
+	${CIBUILDWHEEL} --output-dir ${CORE_WHEELHOUSE} .
 	twine check ${CORE_WHEELHOUSE}/*.whl
 
 uploadcorewheels:
@@ -99,11 +110,11 @@ buildcppextensionwheels:
 	rm -rf dist/core && mkdir -p dist/core
 	cp ${CORE_WHEELHOUSE}/*.whl dist/core/
 	for ext in ${CPP_EXTENSIONS}; do \
-		cibuildwheel --platform auto --output-dir ${CPP_EXT_WHEELHOUSE} extensions/$$ext || exit 1; \
+		${CIBUILDWHEEL} --output-dir ${CPP_EXT_WHEELHOUSE} extensions/$$ext || exit 1; \
 	done
 	twine check ${CPP_EXT_WHEELHOUSE}/*.whl
 
 uploadcppextensionwheels:
 	twine upload --repository ${PYPI_REPOSITORY} ${CPP_EXT_WHEELHOUSE}/*.whl
 
-.PHONY: cppcheckformat cppformat cpplint gcccompile clangcompile stubgen pycheckformat pyformat pylint ruff mypy pytest bump commit buildcorewheels uploadcorewheels buildpyextensionwheels uploadpyextensionwheels buildcppextensionwheels uploadcppextensionwheels
+.PHONY: cppcheckformat cppformat cpplint gcccompile clangcompile stubgen pycheckformat pyformat pylint ruff mypy pytest bump commit setupqemu buildcorewheels uploadcorewheels buildpyextensionwheels uploadpyextensionwheels buildcppextensionwheels uploadcppextensionwheels
