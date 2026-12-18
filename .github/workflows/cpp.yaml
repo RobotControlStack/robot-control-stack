@@ -22,11 +22,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y $(cat debian_deps.txt)
-      - name: Set up Python 3.11
+      - name: Set up Python 3.12
         id: setup-python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: "pip"
       - name: upgrade pip
         run: pip install --upgrade pip
@@ -54,11 +54,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y $(cat debian_deps.txt)
-      - name: Set up Python 3.11
+      - name: Set up Python 3.12
         id: setup-python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: "pip"
       - name: upgrade pip
         run: pip install --upgrade pip
