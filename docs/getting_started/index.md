@@ -21,7 +21,7 @@ extensions are **Linux only**.
 2.  Create and activate Python virtual environment or conda environment:
 
     ```shell
-    conda create -n rcs python=3.11
+    conda create -n rcs python=3.12
     conda activate rcs
     pip install 'pip>=25.1'
     ```

@@ -124,7 +124,7 @@ if __name__ == "__main__":
 
 ## 🛠️ Installation
 * *Platform support: The core package `rcs-core` (MuJoCo simulation + Python API) is supported on **Linux and macOS** (Apple Silicon / arm64). The hardware extensions are **Linux only**.*
-* *For Python >3.12: The `ompl` python module is currently not available on PyPI. If OMPL is not used, it is safe to remove this dependency in `pyproject.toml`.*
+* *Python support: RCS and all extensions require Python >= 3.11.; some extensions may require specific python versions which are documented in the extensions' pyproject.toml.*
 ### Via PyPI/pip
 
 ```shell
@@ -135,7 +135,6 @@ pip install rcs-core
 
 Make sure that common build tools (i.e., `build-essential`), python headers and a C++ compiler like `gcc` or `clang` are installed on your system/conda/docker.
 
-*RCS works best in Python 3.11, and all extensions have been tested to work in 3.11.*
 
 ```shell
 # clone repository
@@ -143,7 +142,7 @@ git clone https://github.com/RobotControlStack/robot-control-stack.git
 cd robot-control-stack
 
 # setup environment
-conda create -n rcs python=3.11
+conda create -n rcs python=3.12
 conda activate rcs
 conda install -c conda-forge urdfdom urdfdom_headers glfw
 
@@ -187,7 +186,7 @@ For a full list of extensions and detailed documentation, visit **[robotcontrols
 
 ## ⚠️ Troubleshooting & FAQ
 * **License error or group argument not found during installation?** Make sure you are using a pip version `>=25.1` and setuptools version `>=45`.
-* **Dependency error during installation?** Make sure you are using Python 3.11. RCS extensions currently do not support 3.12+ due to OMPL and RealSense dependencies.
+* **Dependency error during installation?** Make sure you are using Python 3.12. Some hardware SDKs only publish wheels for specific Python versions, but we have tested all with 3.12.
 * **Simulation is running too slow?** Check that you have enable on-demand rendering: `SimCameraSet(..., render_on_demand=True)` to render camera frames only once per step. Resolution and number of cameras in the scene has a large impact on simulation speed. Make sure to use a decent GPU when rendering is enabled.
 
 
