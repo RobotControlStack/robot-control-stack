@@ -86,6 +86,8 @@ build = ["cp311-*", "cp312-*", "cp313-*"]
 skip = ["*-musllinux*"]
 before-build = "pip install --upgrade pip && pip install --group {package}/pyproject.toml:build_deps  wheel setuptools cmake ninja"
 environment = { SKBUILD_BUILD_DIR = "/tmp/rcs-build/{wheel_tag}" }
+# import check of the built wheel (as the macOS CI job does), with the assets of this checkout
+test-command = "RCS_PREFIX={project} python -c 'import rcs; from rcs import _core; import rcs.sim.sim'"
 
 [tool.cibuildwheel.linux]
 # auto64: the 64 bit arch of the build machine (x86_64 or aarch64), override with --archs / CIBW_ARCHS_LINUX
