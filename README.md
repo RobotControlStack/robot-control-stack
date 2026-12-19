@@ -133,25 +133,22 @@ pip install rcs-core
 
 ### From Source
 
-Make sure that common build tools (i.e., `build-essential`), python headers and a C++ compiler like `gcc` or `clang` are installed on your system/conda/docker.
-
+You need a C++ compiler and [uv](https://docs.astral.sh/uv/).
 
 ```shell
 # clone repository
 git clone https://github.com/RobotControlStack/robot-control-stack.git
 cd robot-control-stack
 
-# setup environment
-conda create -n rcs python=3.12
-conda activate rcs
-conda install -c conda-forge urdfdom urdfdom_headers glfw
+# system dependencies (compiler and OpenGL/EGL libraries for rendering)
+sudo apt install $(cat debian_deps.txt)
 
-# or sudo apt install $(cat debian_deps.txt)
-pip install 'pip>=25.1'
-pip install --group build_deps
+# setup environment
+uv venv --python 3.12
+uv pip install --group build_deps
 
 # install rcs
-pip install -ve . --no-build-isolation
+uv pip install -ve . --no-build-isolation
 ```
 
 
@@ -185,7 +182,7 @@ pip install -ve extensions/rcs_fr3
 For a full list of extensions and detailed documentation, visit **[robotcontrolstack.org/extensions](https://robotcontrolstack.org/extensions)**.
 
 ## ⚠️ Troubleshooting & FAQ
-* **License error or group argument not found during installation?** Make sure you are using a pip version `>=25.1` and setuptools version `>=45`.
+* **License error or group argument not found during installation?** If you use pip instead of uv, make sure you are using a pip version `>=25.1` and setuptools version `>=45`.
 * **Dependency error during installation?** Make sure you are using Python 3.12. Some hardware SDKs only publish wheels for specific Python versions, but we have tested all with 3.12.
 * **Simulation is running too slow?** Check that you have enable on-demand rendering: `SimCameraSet(..., render_on_demand=True)` to render camera frames only once per step. Resolution and number of cameras in the scene has a large impact on simulation speed. Make sure to use a decent GPU when rendering is enabled.
 
