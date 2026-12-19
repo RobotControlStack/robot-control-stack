@@ -74,6 +74,9 @@ dev = [
   "twine~=6.0",
 ]
 build_deps = [
+  "cmake",
+  "ninja",
+  "pybind11",
   "mujoco==4.0.1",
   "pin==3.7.0",
   "cmeel-urdfdom<5",
