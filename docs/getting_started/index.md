@@ -18,18 +18,17 @@ arm64). The hardware extensions are **Linux only**.
     sudo apt install $(cat debian_deps.txt)
     ```
 
-2.  Create and activate Python virtual environment or conda environment:
+2.  Create a Python virtual environment with
+    [uv](https://docs.astral.sh/uv/):
 
     ```shell
-    conda create -n rcs python=3.12
-    conda activate rcs
-    pip install 'pip>=25.1'
+    uv venv --python 3.12
     ```
 
-3.  Install the package dependencies:
+3.  Install the build dependencies:
 
     ```shell
-    pip install --group build_deps
+    uv pip install --group build_deps
     ```
 
 ### Building RCS
@@ -37,7 +36,7 @@ arm64). The hardware extensions are **Linux only**.
 Build and install RCS in editable mode:
 
 ```shell
-pip install -ve .
+uv pip install -ve . --no-build-isolation
 ```
 
 For a docker deployment, see the `docker` folder in the repository.
