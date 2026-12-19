@@ -74,6 +74,7 @@ dev = [
   "twine~=6.0",
 ]
 build_deps = [
+  "setuptools",
   "cmake",
   "ninja",
   "pybind11",
