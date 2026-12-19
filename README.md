@@ -123,9 +123,8 @@ if __name__ == "__main__":
 > **Note:** This and other examples can be found in the [`examples/`]() folder.
 
 ## 🛠️ Installation
-* *Platform support: The core package `rcs-core` (MuJoCo simulation + Python API) is supported on **Linux and macOS** (Apple Silicon / arm64). The hardware extensions are **Linux only**.*
-* *For Python >3.11: The `rcs_realsense` extension won't work due to the `pyrealsense2` version RCS utilizes.*
-* *For Python >3.12: The `ompl` python module is currently not available on PyPI. If OMPL is not used, it is safe to remove this dependency in `pyproject.toml`.*
+* *Platform support: The core package `rcs-core` (MuJoCo simulation + Python API) is supported on **Linux (x86_64 and aarch64) and macOS** (Apple Silicon / arm64). The hardware extensions are **Linux only**.*
+* *Python support: RCS and all extensions require Python >= 3.11.; some extensions may require specific python versions which are documented in the extensions' pyproject.toml.*
 ### Via PyPI/pip
 
 ```shell
@@ -134,26 +133,22 @@ pip install rcs-core
 
 ### From Source
 
-Make sure that common build tools (i.e., `build-essential`), python headers and a C++ compiler like `gcc` or `clang` are installed on your system/conda/docker.
-
-*RCS works best in Python 3.11, and all extensions have been tested to work in 3.11.*
+You need a C++ compiler and [uv](https://docs.astral.sh/uv/).
 
 ```shell
 # clone repository
 git clone https://github.com/RobotControlStack/robot-control-stack.git
 cd robot-control-stack
 
-# setup environment
-conda create -n rcs python=3.11
-conda activate rcs
-conda install -c conda-forge urdfdom urdfdom_headers glfw
+# system dependencies (compiler and OpenGL/EGL libraries for rendering)
+sudo apt install $(cat debian_deps.txt)
 
-# or sudo apt install $(cat debian_deps.txt)
-pip install 'pip>=25.1'
-pip install --group build_deps
+# setup environment
+uv venv --python 3.12
+uv pip install --group build_deps
 
 # install rcs
-pip install -ve . --no-build-isolation
+uv pip install -ve . --no-build-isolation
 ```
 
 
@@ -187,8 +182,8 @@ pip install -ve extensions/rcs_fr3
 For a full list of extensions and detailed documentation, visit **[robotcontrolstack.org/extensions](https://robotcontrolstack.org/extensions)**.
 
 ## ⚠️ Troubleshooting & FAQ
-* **License error or group argument not found during installation?** Make sure you are using a pip version `>=25.1` and setuptools version `>=45`.
-* **Dependency error during installation?** Make sure you are using Python 3.11. RCS extensions currently do not support 3.12+ due to OMPL and RealSense dependencies.
+* **License error or group argument not found during installation?** If you use pip instead of uv, make sure you are using a pip version `>=25.1` and setuptools version `>=45`.
+* **Dependency error during installation?** Make sure you are using Python 3.12. Some hardware SDKs only publish wheels for specific Python versions, but we have tested all with 3.12.
 * **Simulation is running too slow?** Check that you have enable on-demand rendering: `SimCameraSet(..., render_on_demand=True)` to render camera frames only once per step. Resolution and number of cameras in the scene has a large impact on simulation speed. Make sure to use a decent GPU when rendering is enabled.
 
 
