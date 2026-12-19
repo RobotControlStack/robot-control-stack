@@ -1,4 +1,4 @@
 build-essential
-gcc
-libglfw3-dev
-liburdfdom-dev
+libgl1
+libegl1
+libglib2.0-0
