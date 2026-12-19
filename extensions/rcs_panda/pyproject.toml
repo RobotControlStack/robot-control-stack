@@ -48,6 +48,10 @@ skip = ["*-musllinux*"]
 before-build = "pip install --upgrade pip && pip install --group {package}/pyproject.toml:build_deps cmake ninja && pip install --no-index --no-deps --find-links {project}/dist/core rcs-core"
 build-frontend = { name = "pip", args = ["--no-build-isolation"] }
 environment = { SKBUILD_BUILD_DIR = "/tmp/rcs-build/{wheel_tag}" }
+# install the rcs-core wheel built from this checkout (dist/core) instead of the one from PyPI,
+# then its dependencies (the --no-index install skips them)
+before-test = "pip install --no-index --no-deps --find-links {project}/dist/core rcs-core && pip install rcs-core"
+test-command = "RCS_PREFIX={project} python -c 'import rcs_panda; from rcs_panda import _core'"
 
 [tool.cibuildwheel.linux]
 # auto64: the 64 bit arch of the build machine (x86_64 or aarch64), override with --archs / CIBW_ARCHS_LINUX
