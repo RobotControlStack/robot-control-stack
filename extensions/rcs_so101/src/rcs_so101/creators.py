@@ -14,6 +14,7 @@ from rcs.envs.base import (
     RobotWrapper,
 )
 from rcs.envs.scenes import RCSEnvCreator, WrapperConfig
+
 from rcs_so101._core.so101_ik import SO101IK
 from rcs_so101.hw import SO101, SO101Config, SO101Gripper
 
@@ -44,7 +45,7 @@ class RCSSO101ConfigEnvCreator(RCSEnvCreator[SO101HardwareEnvCreatorConfig]):
         env: gym.Env = HardwareEnv(frequency=cfg.frequency)
         env = RobotWrapper(env, robot, cfg.control_mode, home_on_reset=cfg.wrapper_cfg.home_on_reset)
 
-        gripper = SO101Gripper(robot._hf_robot, robot)
+        gripper = SO101Gripper(robot)
         env = GripperWrapper(env, gripper, binary=cfg.wrapper_cfg.binary_gripper)
 
         camera_set = create_hardware_camera_set(cfg.camera_cfgs)
