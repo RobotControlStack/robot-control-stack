@@ -18,8 +18,9 @@ namespace common {
 
 Pin::Pin(
     const std::string& path, const std::string& frame_id, bool urdf,
-    const std::optional<VectorXd>& nullspace_q, double nullspace_gain,
-    bool enforce_limits, const std::optional<std::string>& base_frame,
+    const std::optional<VectorXd>& nullspace_q,
+    const std::optional<VectorXd>& nullspace_gain, bool enforce_limits,
+    const std::optional<std::string>& base_frame,
     const std::optional<Eigen::Matrix<double, 2, Eigen::Dynamic>>& joint_limits)
     : model() {
   if (urdf) {
@@ -58,6 +59,9 @@ Pin::Pin(
     for (int k = 0; k < model.nqs[j]; k++) {
       this->chain_q.push_back(model.idx_qs[j] + k);
     }
+    for (int k = 0; k < model.nvs[j]; k++) {
+      this->chain_v.push_back(model.idx_vs[j] + k);
+    }
   }
   this->q_neutral = pinocchio::neutral(this->model);
 
@@ -80,16 +84,32 @@ Pin::Pin(
   }
   this->enforce_limits = enforce_limits;
 
-  if (nullspace_gain < 0.0) {
-    throw std::invalid_argument("nullspace_gain must not be negative");
-  }
-  if (nullspace_q.has_value() != (nullspace_gain > 0.0)) {
+  if (nullspace_q.has_value() != nullspace_gain.has_value()) {
     throw std::invalid_argument(
-        "nullspace_q and a positive nullspace_gain must be given together");
+        "nullspace_q and nullspace_gain must be given together");
   }
-  this->nullspace_gain = nullspace_gain;
   if (nullspace_q.has_value()) {
     this->nullspace_q = this->to_model(nullspace_q.value(), "nullspace_q");
+    const VectorXd& gain = nullspace_gain.value();
+    const auto n_v = static_cast<Eigen::Index>(this->chain_v.size());
+    if (gain.size() != n_v) {
+      throw std::invalid_argument(
+          "nullspace_gain has " + std::to_string(gain.size()) +
+          " entries but the kinematic chain to the frame has " +
+          std::to_string(n_v) + " joints");
+    }
+    if (!gain.allFinite() || (gain.array() < 0.0).any() ||
+        !(gain.array() > 0.0).any()) {
+      throw std::invalid_argument(
+          "nullspace_gain must be finite and non-negative with at least one "
+          "positive entry");
+    }
+    // a posture step larger than the remaining distance overshoots
+    this->nullspace_gain = VectorXd::Zero(this->model.nv);
+    for (Eigen::Index i = 0; i < n_v; i++) {
+      this->nullspace_gain.value()[this->chain_v[i]] =
+          std::min(gain[i], 1.0 / this->DT);
+    }
   }
 }
 
@@ -98,22 +118,19 @@ std::optional<VectorXd> Pin::inverse(const Pose& pose, const VectorXd& q0,
   rcs::common::Pose new_pose = this->base_pose * pose * tcp_offset.inverse();
   const pinocchio::SE3 oMdes(new_pose.rotation_m(), new_pose.translation());
   VectorXd q_seed = this->to_model(q0);
-  // a posture step larger than the remaining distance overshoots
-  const double nullspace_gain = std::min(this->nullspace_gain, 1.0 / this->DT);
-  if (nullspace_gain > 0.0) {
+  if (this->nullspace_q.has_value()) {
     VectorXd q = q_seed;
-    if (this->solve(oMdes, q, nullspace_gain)) {
+    if (this->solve(oMdes, q, true)) {
       return this->to_chain(q);
     }
   }
-  if (this->solve(oMdes, q_seed, 0.0)) {
+  if (this->solve(oMdes, q_seed, false)) {
     return this->to_chain(q_seed);
   }
   return std::nullopt;
 }
 
-bool Pin::solve(const pinocchio::SE3& oMdes, VectorXd& q,
-                double nullspace_gain) {
+bool Pin::solve(const pinocchio::SE3& oMdes, VectorXd& q, bool nullspace) {
   pinocchio::Data::Matrix6x J(6, model.nv);
   J.setZero();
   Vector6d err;
@@ -123,7 +140,7 @@ bool Pin::solve(const pinocchio::SE3& oMdes, VectorXd& q,
     pinocchio::updateFramePlacements(model, data);
     const pinocchio::SE3 iMd = data.oMf[this->FRAME_ID].actInv(oMdes);
     err = pinocchio::log6(iMd).toVector();
-    const bool posture_pending = nullspace_gain > 0.0 && i == 0;
+    const bool posture_pending = nullspace && i == 0;
     if (err.norm() < this->eps && !posture_pending) {
       return true;
     }
@@ -138,17 +155,17 @@ bool Pin::solve(const pinocchio::SE3& oMdes, VectorXd& q,
     JJt.noalias() = J * J.transpose();
     JJt.diagonal().array() += this->damp;
 
-    if (nullspace_gain > 0.0) {
+    if (nullspace) {
       Eigen::MatrixXd Jpinv =
           J.transpose() *
           JJt.ldlt().solve(pinocchio::Data::Matrix6::Identity());
       v.noalias() = -Jpinv * err;
 
       VectorXd dq_ns(model.nv);
-      pinocchio::difference(model, q, this->nullspace_q, dq_ns);
+      pinocchio::difference(model, q, this->nullspace_q.value(), dq_ns);
       const Eigen::MatrixXd N =
           Eigen::MatrixXd::Identity(model.nv, model.nv) - Jpinv * J;
-      v.noalias() += N * (nullspace_gain * dq_ns);
+      v.noalias() += N * this->nullspace_gain.value().cwiseProduct(dq_ns);
     } else {
       v.noalias() = -J.transpose() * JJt.ldlt().solve(err);
     }

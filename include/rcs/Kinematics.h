@@ -42,13 +42,15 @@ class Pin : public Kinematics {
   VectorXd q_upper;
   bool enforce_limits;
 
-  // full model configuration, only set if the posture task is enabled
-  VectorXd nullspace_q;
-  double nullspace_gain;
+  // posture task over the full model, set only if it is enabled: target
+  // configuration and per joint gain in velocity space, 0 off the chain
+  std::optional<VectorXd> nullspace_q;
+  std::optional<VectorXd> nullspace_gain;
 
-  bool solve(const pinocchio::SE3& oMdes, VectorXd& q, double nullspace_gain);
-  // q indices of the joints that move the frame, base to tip
+  bool solve(const pinocchio::SE3& oMdes, VectorXd& q, bool nullspace);
+  // q and v indices of the joints that move the frame, base to tip
   std::vector<Eigen::Index> chain_q;
+  std::vector<Eigen::Index> chain_v;
   VectorXd q_neutral;
 
   Eigen::Index chain_size() const;
@@ -59,7 +61,8 @@ class Pin : public Kinematics {
  public:
   Pin(const std::string& path, const std::string& frame_id, bool urdf,
       const std::optional<VectorXd>& nullspace_q = std::nullopt,
-      double nullspace_gain = 0.0, bool enforce_limits = true,
+      const std::optional<VectorXd>& nullspace_gain = std::nullopt,
+      bool enforce_limits = true,
       const std::optional<std::string>& base_frame = std::nullopt,
       const std::optional<Eigen::Matrix<double, 2, Eigen::Dynamic>>&
           joint_limits = std::nullopt);
