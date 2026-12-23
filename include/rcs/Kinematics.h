@@ -42,13 +42,12 @@ class Pin : public Kinematics {
   VectorXd q_upper;
   bool enforce_limits;
 
-  // posture task over the full model, set only if it is enabled: target
-  // configuration and per joint gain in velocity space, 0 off the chain
+  // full model q and per v gains, set only if the posture task is enabled
   std::optional<VectorXd> nullspace_q;
   std::optional<VectorXd> nullspace_gain;
 
   bool solve(const pinocchio::SE3& oMdes, VectorXd& q, bool nullspace);
-  // q and v indices of the joints that move the frame, base to tip
+  // q and v indices of the chain joints, base to tip
   std::vector<Eigen::Index> chain_q;
   std::vector<Eigen::Index> chain_v;
   VectorXd q_neutral;

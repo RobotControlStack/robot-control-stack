@@ -356,9 +356,10 @@ class Pin(Kinematics):
         """
         Numerical inverse kinematics (damped least squares) on a Pinocchio model.
 
-        Joint vectors (``q0`` and the solution) hold only the joints of the kinematic chain from the root
-        to ``frame_id``, in base to tip order. Other joints of the model, such as the fingers of a gripper
-        that is part of the robot model, are left out and kept at their neutral position.
+        Joint vectors (``q0`` and the solution) hold only the joints of the kinematic chain from
+        ``base_frame`` (or the model root) to ``frame_id``, in base to tip order. Other joints of the model,
+        such as the fingers of a gripper that is part of the robot model or the joints that move
+        ``base_frame``, are left out and kept at their neutral position.
 
         Args:
             path: MJCF or URDF file of the robot.
@@ -372,7 +373,9 @@ class Pin(Kinematics):
                 null space projection can still move it. Gains above 1/dt are capped to 1/dt. If the
                 posture task keeps the solver from reaching the pose, the solve is repeated without it.
             enforce_limits: Clamp every solver step to the joint limits.
-            base_frame: Frame fixed to the world in which poses are expressed. None uses the root body of
+            base_frame: Frame where the kinematic chain starts and in which poses are expressed. It may be
+                moved by joints, which are not part of the chain and do not affect the poses. It must lie on
+                the chain to ``frame_id`` with at least one joint between them. None uses the root body of
                 the model, whose own pose Pinocchio ignores.
             joint_limits: Joint limits for the clamping as a 2 x n matrix, lower limits in the first row and
                 upper limits in the second, usually the ``joint_limits`` of the robot config. They replace

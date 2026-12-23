@@ -35,27 +35,38 @@ Pin::Pin(
                              (urdf ? "URDF" : "MJCF"));
   }
   this->FRAME_ID = model.getFrameId(frame_id);
+  this->q_neutral = pinocchio::neutral(this->model);
+
+  // q0 and the solution hold only the joints from base frame (or root) to the
+  // frame; all other joints stay at neutral
+  const pinocchio::JointIndex tip_joint =
+      model.frames[this->FRAME_ID].parentJoint;
+  const std::vector<pinocchio::JointIndex>& tip_support =
+      model.supports[tip_joint];
+  pinocchio::JointIndex base_joint = 0;
   if (base_frame.has_value()) {
     if (!model.existFrame(base_frame.value())) {
       throw std::runtime_error(base_frame.value() +
                                " base frame could not be found in the model");
     }
-    const pinocchio::Frame& base =
-        model.frames[model.getFrameId(base_frame.value())];
-    if (base.parentJoint != 0) {
+    const pinocchio::FrameIndex base_id = model.getFrameId(base_frame.value());
+    base_joint = model.frames[base_id].parentJoint;
+    if (std::find(tip_support.begin(), tip_support.end(), base_joint) ==
+        tip_support.end()) {
       throw std::runtime_error(base_frame.value() +
-                               " base frame must not be moved by a joint");
+                               " base frame is not on the kinematic chain to " +
+                               frame_id);
     }
-    this->base_pose =
-        Pose(base.placement.rotation(), base.placement.translation());
+    // joints moving the base are off the chain, so the base pose is constant
+    pinocchio::framesForwardKinematics(this->model, this->data,
+                                       this->q_neutral);
+    const pinocchio::SE3& oMb = this->data.oMf[base_id];
+    this->base_pose = Pose(oMb.rotation(), oMb.translation());
   }
-
-  // The model may hold joints that do not move the frame, such as the fingers
-  // of an integrated gripper. q0 and the solution hold only the joints of the
-  // kinematic chain to the frame, in base to tip order.
-  for (const pinocchio::JointIndex j :
-       model.supports[model.frames[this->FRAME_ID].parentJoint]) {
-    if (j == 0) continue;
+  // supports is root to tip, the chain is everything after the base joint
+  auto it = std::find(tip_support.begin(), tip_support.end(), base_joint);
+  for (++it; it != tip_support.end(); ++it) {
+    const pinocchio::JointIndex j = *it;
     for (int k = 0; k < model.nqs[j]; k++) {
       this->chain_q.push_back(model.idx_qs[j] + k);
     }
@@ -63,7 +74,12 @@ Pin::Pin(
       this->chain_v.push_back(model.idx_vs[j] + k);
     }
   }
-  this->q_neutral = pinocchio::neutral(this->model);
+  if (this->chain_q.empty()) {
+    throw std::runtime_error("no joint moves " + frame_id +
+                             (base_frame.has_value()
+                                  ? " relative to " + base_frame.value()
+                                  : std::string()));
+  }
 
   this->q_lower = this->model.lowerPositionLimit;
   this->q_upper = this->model.upperPositionLimit;

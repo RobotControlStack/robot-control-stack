@@ -218,11 +218,42 @@ def test_kinematics_base_frame(tmp_path):
     assert pin.forward(q_sol, tcp_offset).is_close(pose_tcp, eps_r=1e-3, eps_t=1e-3)
 
 
-def test_kinematics_base_frame_moved_by_joint_raises(tmp_path):
+def test_kinematics_base_frame_moved_by_joint(tmp_path):
+    """The chain starts at a base frame moved by joints, which are left out and do not change the pose."""
     path = tmp_path / "mounted_arm.xml"
     path.write_text(MOUNTED_ARM_MJCF)
-    with pytest.raises(RuntimeError, match="link2"):
-        common.Pin(str(path), "tip", False, base_frame="link2")
+    # link1 is moved by joint1, so the chain is joint2 and joint3
+    pin = common.Pin(str(path), "tip", False, base_frame="link1")
+    q = np.array([-0.3, 0.5])
+
+    model = mujoco.MjModel.from_xml_path(str(path))
+    data = mujoco.MjData(model)
+    for joint1 in [0.0, 1.2]:
+        data.qpos[:] = [joint1, *q]
+        mujoco.mj_forward(model, data)
+        base = data.body("link1")
+        base_pose = common.Pose(base.xmat.reshape(3, 3), base.xpos)
+        site_pose = common.Pose(data.site("tip").xmat.reshape(3, 3), data.site("tip").xpos)
+        assert pin.forward(q, NO_TCP_OFFSET).is_close(base_pose.inverse() * site_pose, eps_r=1e-9, eps_t=1e-9)
+
+    pose = pin.forward(q, NO_TCP_OFFSET)
+    q_sol: np.ndarray | None = pin.inverse(pose, q + 0.1, NO_TCP_OFFSET)
+    assert q_sol is not None and q_sol.shape == (2,)
+    assert pin.forward(q_sol, NO_TCP_OFFSET).is_close(pose, eps_r=1e-3, eps_t=1e-3)
+
+
+def test_kinematics_base_frame_without_joints_to_frame_raises(tmp_path):
+    path = tmp_path / "mounted_arm.xml"
+    path.write_text(MOUNTED_ARM_MJCF)
+    # link3 is moved by joint3 like the tip, so no joint is left between them
+    with pytest.raises(RuntimeError, match="no joint moves tip relative to link3"):
+        common.Pin(str(path), "tip", False, base_frame="link3")
+
+
+def test_kinematics_base_frame_off_the_chain_raises():
+    robot = rcs.ROBOTS[common.RobotType.ElRobot]
+    with pytest.raises(RuntimeError, match="jaw_left_link base frame is not on the kinematic chain"):
+        common.Pin(robot.mjcf_model_path, robot.attachment_site, False, base_frame="jaw_left_link")
 
 
 def test_kinematics_joint_limits_override_model_limits():
