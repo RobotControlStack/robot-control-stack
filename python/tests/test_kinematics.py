@@ -380,5 +380,5 @@ def test_kinematics_leaves_out_integrated_gripper_joints(robot_name):
     model = mujoco.MjModel.from_xml_path(robot.mjcf_model_path)
     assert model.njnt > robot.dof
     pin = common.Pin(robot.mjcf_model_path, robot.attachment_site, False, joint_limits=robot.joint_limits)
-    q_sol = pin.inverse(pin.forward(robot.q_home, NO_TCP_OFFSET), robot.q_home, NO_TCP_OFFSET)
+    q_sol: np.ndarray | None = pin.inverse(pin.forward(robot.q_home, NO_TCP_OFFSET), robot.q_home, NO_TCP_OFFSET)
     assert q_sol is not None and q_sol.shape == (robot.dof,)
