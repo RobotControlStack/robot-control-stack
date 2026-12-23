@@ -313,8 +313,7 @@ class ElRobot(common.Robot):
         if q is None:
             logger.warning("IK failed for %s, the command is dropped.", pose)
             return
-        # The kinematic model carries the gripper and jaw joints, only the arm joints are commanded.
-        self.set_joint_position(np.asarray(q, dtype=np.float64)[: len(ARM_MOTORS)])
+        self.set_joint_position(q)
 
     def set_joint_position(self, q: np.ndarray[tuple[typing.Any], np.dtype[np.float64]]) -> None:
         q = np.asarray(q, dtype=np.float64)

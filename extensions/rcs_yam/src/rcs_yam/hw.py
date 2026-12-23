@@ -183,8 +183,7 @@ class Yam(common.Robot):
         if q is None:
             print("IK failed")
             return
-        # The kinematic model carries the two finger joints, only the arm joints are commanded.
-        self.set_joint_position(np.asarray(q, dtype=np.float64)[: self._dof])
+        self.set_joint_position(q)
 
     def set_joint_position(self, q: np.ndarray[tuple[typing.Any], np.dtype[np.float64]]) -> None:
         self._command(arm=np.asarray(q, dtype=np.float64))

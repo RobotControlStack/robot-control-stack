@@ -347,8 +347,8 @@ class Pin(Kinematics):
         path: str,
         frame_id: str = "fr3_link8",
         urdf: bool = False,
-        nullspace_q: numpy.ndarray[tuple[M], numpy.dtype[numpy.float64]] = ...,
-        nullspace_gain: float = 0.0,
+        nullspace_q: numpy.ndarray[tuple[M], numpy.dtype[numpy.float64]] | None = None,
+        nullspace_gain: numpy.ndarray[tuple[M], numpy.dtype[numpy.float64]] | None = None,
         enforce_limits: bool = True,
         base_frame: str | None = None,
         joint_limits: numpy.ndarray[tuple[typing.Literal[2], M], numpy.dtype[numpy.float64]] | None = None,
@@ -356,20 +356,30 @@ class Pin(Kinematics):
         """
         Numerical inverse kinematics (damped least squares) on a Pinocchio model.
 
+        Joint vectors (``q0`` and the solution) hold only the joints of the kinematic chain from
+        ``base_frame`` (or the model root) to ``frame_id``, in base to tip order. Other joints of the model,
+        such as the fingers of a gripper that is part of the robot model or the joints that move
+        ``base_frame``, are left out and kept at their neutral position.
+
         Args:
             path: MJCF or URDF file of the robot.
             frame_id: Frame whose pose forward and inverse refer to, usually the attachment site.
             urdf: Load ``path`` as URDF instead of MJCF.
             nullspace_q: Preferred posture of the joints, used as a secondary task in the null space of
-                the pose task. Missing entries are filled with zeros.
-            nullspace_gain: Gain of the posture task, 0 disables it. Gains above 1/dt are capped to 1/dt.
-                If the posture task keeps the solver from reaching the pose, the solve is repeated without it.
+                the pose task, one entry per chain joint. None disables the posture task. Must be given
+                together with ``nullspace_gain``.
+            nullspace_gain: Per joint gain of the posture task, one entry per chain joint. Entries must be
+                non-negative and at least one positive; a joint with gain 0 has no posture target, but the
+                null space projection can still move it. Gains above 1/dt are capped to 1/dt. If the
+                posture task keeps the solver from reaching the pose, the solve is repeated without it.
             enforce_limits: Clamp every solver step to the joint limits.
-            base_frame: Frame fixed to the world in which poses are expressed. None uses the root body of
+            base_frame: Frame where the kinematic chain starts and in which poses are expressed. It may be
+                moved by joints, which are not part of the chain and do not affect the poses. It must lie on
+                the chain to ``frame_id`` with at least one joint between them. None uses the root body of
                 the model, whose own pose Pinocchio ignores.
             joint_limits: Joint limits for the clamping as a 2 x n matrix, lower limits in the first row and
                 upper limits in the second, usually the ``joint_limits`` of the robot config. They replace
-                the limits of the first n joints and must not cover more joints than the model has. None
+                the limits of the chain joints and need one column per chain joint. None
                 uses the joint ranges of the MJCF or URDF. Joints with an infinite limit or an empty range
                 (lower >= upper) are treated as unlimited. Only used if ``enforce_limits`` is True.
         """

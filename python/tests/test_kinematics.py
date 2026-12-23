@@ -57,7 +57,7 @@ def test_kinematics_identity(robot_name):
     # Test 3: Perturbed configuration. We disable limit clamping here so that
     # reachability of FK(q_perturbed) does not depend on how close q_home sits to
     # a joint limit (e.g. SO101), keeping this a pure IK-convergence check.
-    pin_free = common.Pin(model_path, frame_id, False, np.array([]), 0.0, False)
+    pin_free = common.Pin(model_path, frame_id, False, enforce_limits=False)
 
     np.random.seed(42)
     q_perturbed = q_home + np.random.uniform(-0.1, 0.1, size=q_home.shape)
@@ -82,8 +82,8 @@ def test_kinematics_nullspace_bias(robot_name):
     q_home = robot.q_home
 
     # Clamping off on both so the comparison isolates the null-space term.
-    pin_plain = common.Pin(model_path, frame_id, False, np.array([]), 0.0, False)
-    pin_ns = common.Pin(model_path, frame_id, False, q_home, 2.0, False)  # bias toward home
+    pin_plain = common.Pin(model_path, frame_id, False, enforce_limits=False)
+    pin_ns = common.Pin(model_path, frame_id, False, q_home, np.full(len(q_home), 2.0), False)  # bias toward home
 
     # Target the home pose; a seed away from home exercises the redundancy so the
     # two solvers can settle on different configurations for the same pose.
@@ -112,7 +112,7 @@ def test_kinematics_nullspace_bias(robot_name):
 @pytest.mark.parametrize("gain", [1.0, 10.0, 100.0])
 def test_kinematics_nullspace_large_gain_converges(gain):
     robot = rcs.ROBOTS[common.RobotType.FR3]
-    pin = common.Pin(robot.mjcf_model_path, robot.attachment_site, False, robot.q_home, gain)
+    pin = common.Pin(robot.mjcf_model_path, robot.attachment_site, False, robot.q_home, np.full(robot.dof, gain))
     pose_home = pin.forward(robot.q_home, NO_TCP_OFFSET)
     q_seed = robot.q_home + np.array([0.5, 0.0, 0.5, 0.3, 0.0, 0.0, 0.0])
 
@@ -126,8 +126,10 @@ def test_kinematics_nullspace_large_gain_converges(gain):
 def test_kinematics_nullspace_applies_when_seed_reaches_pose(robot_name):
     """A seed that already reaches the target still moves toward the posture."""
     robot = rcs.ROBOTS[robot_name]
-    pin_plain = common.Pin(robot.mjcf_model_path, robot.attachment_site, False, np.array([]), 0.0, False)
-    pin_ns = common.Pin(robot.mjcf_model_path, robot.attachment_site, False, robot.q_home, 10.0, False)
+    pin_plain = common.Pin(robot.mjcf_model_path, robot.attachment_site, False, enforce_limits=False)
+    pin_ns = common.Pin(
+        robot.mjcf_model_path, robot.attachment_site, False, robot.q_home, np.full(robot.dof, 10.0), False
+    )
     pose_home = pin_plain.forward(robot.q_home, NO_TCP_OFFSET)
     q_seed = robot.q_home.copy()
     q_seed[0] += 0.5
@@ -147,7 +149,7 @@ def test_kinematics_nullspace_never_loses_solutions(robot_name):
     """Targets the plain solver reaches stay reachable with the posture task."""
     robot = rcs.ROBOTS[robot_name]
     pin_plain = common.Pin(robot.mjcf_model_path, robot.attachment_site, False)
-    pin_ns = common.Pin(robot.mjcf_model_path, robot.attachment_site, False, robot.q_home, 10.0)
+    pin_ns = common.Pin(robot.mjcf_model_path, robot.attachment_site, False, robot.q_home, np.full(robot.dof, 10.0))
     lower, upper = robot.joint_limits
     rng = np.random.default_rng(1)
     for _ in range(50):
@@ -216,11 +218,42 @@ def test_kinematics_base_frame(tmp_path):
     assert pin.forward(q_sol, tcp_offset).is_close(pose_tcp, eps_r=1e-3, eps_t=1e-3)
 
 
-def test_kinematics_base_frame_moved_by_joint_raises(tmp_path):
+def test_kinematics_base_frame_moved_by_joint(tmp_path):
+    """The chain starts at a base frame moved by joints, which are left out and do not change the pose."""
     path = tmp_path / "mounted_arm.xml"
     path.write_text(MOUNTED_ARM_MJCF)
-    with pytest.raises(RuntimeError, match="link2"):
-        common.Pin(str(path), "tip", False, base_frame="link2")
+    # link1 is moved by joint1, so the chain is joint2 and joint3
+    pin = common.Pin(str(path), "tip", False, base_frame="link1")
+    q = np.array([-0.3, 0.5])
+
+    model = mujoco.MjModel.from_xml_path(str(path))
+    data = mujoco.MjData(model)
+    for joint1 in [0.0, 1.2]:
+        data.qpos[:] = [joint1, *q]
+        mujoco.mj_forward(model, data)
+        base = data.body("link1")
+        base_pose = common.Pose(base.xmat.reshape(3, 3), base.xpos)
+        site_pose = common.Pose(data.site("tip").xmat.reshape(3, 3), data.site("tip").xpos)
+        assert pin.forward(q, NO_TCP_OFFSET).is_close(base_pose.inverse() * site_pose, eps_r=1e-9, eps_t=1e-9)
+
+    pose = pin.forward(q, NO_TCP_OFFSET)
+    q_sol: np.ndarray | None = pin.inverse(pose, q + 0.1, NO_TCP_OFFSET)
+    assert q_sol is not None and q_sol.shape == (2,)
+    assert pin.forward(q_sol, NO_TCP_OFFSET).is_close(pose, eps_r=1e-3, eps_t=1e-3)
+
+
+def test_kinematics_base_frame_without_joints_to_frame_raises(tmp_path):
+    path = tmp_path / "mounted_arm.xml"
+    path.write_text(MOUNTED_ARM_MJCF)
+    # link3 is moved by joint3 like the tip, so no joint is left between them
+    with pytest.raises(RuntimeError, match="no joint moves tip relative to link3"):
+        common.Pin(str(path), "tip", False, base_frame="link3")
+
+
+def test_kinematics_base_frame_off_the_chain_raises():
+    robot = rcs.ROBOTS[common.RobotType.ElRobot]
+    with pytest.raises(RuntimeError, match="jaw_left_link base frame is not on the kinematic chain"):
+        common.Pin(robot.mjcf_model_path, robot.attachment_site, False, base_frame="jaw_left_link")
 
 
 def test_kinematics_joint_limits_override_model_limits():
@@ -250,8 +283,102 @@ def test_kinematics_joint_limits_override_model_limits():
     assert pin_narrow_limits.forward(q_narrow, NO_TCP_OFFSET).is_close(pose, eps_r=1e-3, eps_t=1e-3)
 
 
-def test_kinematics_joint_limits_more_joints_than_model_raises():
+@pytest.mark.parametrize("n_offset", [-1, 1])
+def test_kinematics_joint_limits_wrong_size_raises(n_offset):
     robot = rcs.ROBOTS[common.RobotType.UR5e]
-    too_many = np.vstack([-np.ones(robot.dof + 1), np.ones(robot.dof + 1)])
+    n = robot.dof + n_offset
     with pytest.raises(ValueError, match="joint_limits"):
-        common.Pin(robot.mjcf_model_path, robot.attachment_site, False, joint_limits=too_many)
+        common.Pin(
+            robot.mjcf_model_path, robot.attachment_site, False, joint_limits=np.vstack([-np.ones(n), np.ones(n)])
+        )
+
+
+@pytest.mark.parametrize("n_offset", [-1, 1])
+def test_kinematics_nullspace_q_wrong_size_raises(n_offset):
+    robot = rcs.ROBOTS[common.RobotType.UR5e]
+    with pytest.raises(ValueError, match="nullspace_q"):
+        common.Pin(
+            robot.mjcf_model_path,
+            robot.attachment_site,
+            False,
+            nullspace_q=np.zeros(robot.dof + n_offset),
+            nullspace_gain=np.ones(robot.dof),
+        )
+
+
+@pytest.mark.parametrize("n_offset", [-1, 1])
+def test_kinematics_nullspace_gain_wrong_size_raises(n_offset):
+    robot = rcs.ROBOTS[common.RobotType.UR5e]
+    with pytest.raises(ValueError, match="nullspace_gain has"):
+        common.Pin(
+            robot.mjcf_model_path,
+            robot.attachment_site,
+            False,
+            nullspace_q=robot.q_home,
+            nullspace_gain=np.ones(robot.dof + n_offset),
+        )
+
+
+def test_kinematics_nullspace_q_and_gain_must_be_given_together():
+    robot = rcs.ROBOTS[common.RobotType.UR5e]
+    with pytest.raises(ValueError, match="given together"):
+        common.Pin(robot.mjcf_model_path, robot.attachment_site, False, nullspace_gain=np.ones(robot.dof))
+    with pytest.raises(ValueError, match="given together"):
+        common.Pin(robot.mjcf_model_path, robot.attachment_site, False, nullspace_q=robot.q_home)
+
+
+@pytest.mark.parametrize(
+    "gain",
+    [np.zeros(6), np.array([1.0, 1.0, -1.0, 1.0, 1.0, 1.0]), np.array([1.0, np.nan, 1.0, 1.0, 1.0, 1.0])],
+    ids=["all_zero", "negative", "nan"],
+)
+def test_kinematics_nullspace_gain_invalid_raises(gain):
+    robot = rcs.ROBOTS[common.RobotType.UR5e]
+    with pytest.raises(ValueError, match="nullspace_gain must be"):
+        common.Pin(robot.mjcf_model_path, robot.attachment_site, False, nullspace_q=robot.q_home, nullspace_gain=gain)
+
+
+@pytest.mark.parametrize("robot_name", REDUNDANT_ROBOTS)
+def test_kinematics_nullspace_partial_gain(robot_name):
+    """A posture target on a single joint pulls that joint toward it and still reaches the pose."""
+    robot = rcs.ROBOTS[robot_name]
+    pin_plain = common.Pin(robot.mjcf_model_path, robot.attachment_site, False, enforce_limits=False)
+    pose_home = pin_plain.forward(robot.q_home, NO_TCP_OFFSET)
+    q_seed = robot.q_home.copy()
+    q_seed[0] += 0.5
+    q_seed[2] += 0.5
+    q_reached: np.ndarray | None = pin_plain.inverse(pose_home, q_seed, NO_TCP_OFFSET)
+    assert q_reached is not None
+    # target only the joint that ended up furthest from its home position
+    j = int(np.argmax(np.abs(q_reached - robot.q_home)))
+    gain = np.zeros(robot.dof)
+    gain[j] = 10.0
+    pin_ns = common.Pin(robot.mjcf_model_path, robot.attachment_site, False, robot.q_home, gain, False)
+
+    q_ns: np.ndarray | None = pin_ns.inverse(pose_home, q_reached, NO_TCP_OFFSET)
+
+    assert q_ns is not None
+    assert pin_ns.forward(q_ns, NO_TCP_OFFSET).is_close(pose_home, eps_r=1e-3, eps_t=1e-3)
+    assert abs(q_ns[j] - robot.q_home[j]) < abs(q_reached[j] - robot.q_home[j])
+
+
+@pytest.mark.parametrize("n_offset", [-1, 1])
+def test_kinematics_q0_wrong_size_raises(n_offset):
+    robot = rcs.ROBOTS[common.RobotType.UR5e]
+    pin = common.Pin(robot.mjcf_model_path, robot.attachment_site, False)
+    q0 = np.zeros(robot.dof + n_offset)
+    with pytest.raises(ValueError, match="q0"):
+        pin.forward(q0, NO_TCP_OFFSET)
+    with pytest.raises(ValueError, match="q0"):
+        pin.inverse(pin.forward(robot.q_home, NO_TCP_OFFSET), q0, NO_TCP_OFFSET)
+
+
+@pytest.mark.parametrize("robot_name", [common.RobotType.SO101, common.RobotType.Yam, common.RobotType.ElRobot])
+def test_kinematics_leaves_out_integrated_gripper_joints(robot_name):
+    """The MJCF of these robots also holds the gripper joints, which are not on the chain to the attachment site."""
+    robot = rcs.ROBOTS[robot_name]
+    model = mujoco.MjModel.from_xml_path(robot.mjcf_model_path)
+    assert model.njnt > robot.dof
+    pin = common.Pin(robot.mjcf_model_path, robot.attachment_site, False, joint_limits=robot.joint_limits)
+    q_sol: np.ndarray | None = pin.inverse(pin.forward(robot.q_home, NO_TCP_OFFSET), robot.q_home, NO_TCP_OFFSET)
+    assert q_sol is not None and q_sol.shape == (robot.dof,)

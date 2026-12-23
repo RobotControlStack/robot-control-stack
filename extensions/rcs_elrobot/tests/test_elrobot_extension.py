@@ -528,11 +528,11 @@ def test_gripper_goal_is_clamped_not_wrapped(monkeypatch, tmp_path, pin):
         robot.close()
 
 
-def test_cartesian_command_slices_ik_to_arm_joints(robot):
+def test_cartesian_command_moves_only_arm_joints(robot):
     q = robot.get_joint_position()
     pose = robot.get_cartesian_position()
-    # pinocchio's model also holds the gripper and jaw joints
-    assert robot.ik.inverse(pose, q, common.Pose()).shape[0] > len(ARM_MOTORS)
+    # the gripper and jaw joints are not part of the kinematic chain to the attachment site
+    assert robot.ik.inverse(pose, q, common.Pose()).shape == (len(ARM_MOTORS),)
     robot.set_cartesian_position(pose)
     last = bus().writes()[-1]
     assert last[0] == "write_goals"

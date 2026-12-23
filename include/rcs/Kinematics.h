@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "Pose.h"
 #include "pinocchio/algorithm/jacobian.hpp"
@@ -18,14 +19,12 @@ namespace common {
 
 class Kinematics {
  public:
-  virtual ~Kinematics(){};
+  virtual ~Kinematics() {};
   virtual std::optional<VectorXd> inverse(
       const Pose& pose, const VectorXd& q0,
       const Pose& tcp_offset = Pose::Identity()) = 0;
   virtual Pose forward(const VectorXd& q0, const Pose& tcp_offset) = 0;
 };
-
-
 
 class Pin : public Kinematics {
  private:
@@ -43,14 +42,25 @@ class Pin : public Kinematics {
   VectorXd q_upper;
   bool enforce_limits;
 
-  VectorXd nullspace_q;
-  double nullspace_gain;
+  // full model q and per v gains, set only if the posture task is enabled
+  std::optional<VectorXd> nullspace_q;
+  std::optional<VectorXd> nullspace_gain;
 
-  bool solve(const pinocchio::SE3& oMdes, VectorXd& q, double nullspace_gain);
+  bool solve(const pinocchio::SE3& oMdes, VectorXd& q, bool nullspace);
+  // q and v indices of the chain joints, base to tip
+  std::vector<Eigen::Index> chain_q;
+  std::vector<Eigen::Index> chain_v;
+  VectorXd q_neutral;
+
+  Eigen::Index chain_size() const;
+  void check_chain_size(const std::string& name, Eigen::Index n) const;
+  VectorXd to_model(const VectorXd& q0, const std::string& name = "q0") const;
+  VectorXd to_chain(const VectorXd& q) const;
 
  public:
   Pin(const std::string& path, const std::string& frame_id, bool urdf,
-      const VectorXd& nullspace_q = VectorXd(), double nullspace_gain = 0.0,
+      const std::optional<VectorXd>& nullspace_q = std::nullopt,
+      const std::optional<VectorXd>& nullspace_gain = std::nullopt,
       bool enforce_limits = true,
       const std::optional<std::string>& base_frame = std::nullopt,
       const std::optional<Eigen::Matrix<double, 2, Eigen::Dynamic>>&
