@@ -385,12 +385,16 @@ PYBIND11_MODULE(_core, m) {
               const std::optional<Eigen::Matrix<double, 2, Eigen::Dynamic>>&>(),
           R"doc(Numerical inverse kinematics (damped least squares) on a Pinocchio model.
 
+Joint vectors (``q0`` and the solution) hold only the joints of the kinematic chain from the root
+to ``frame_id``, in base to tip order. Other joints of the model, such as the fingers of a gripper
+that is part of the robot model, are left out and kept at their neutral position.
+
 Args:
     path: MJCF or URDF file of the robot.
     frame_id: Frame whose pose forward and inverse refer to, usually the attachment site.
     urdf: Load ``path`` as URDF instead of MJCF.
     nullspace_q: Preferred posture of the joints, used as a secondary task in the null space of
-        the pose task. Missing entries are filled with zeros.
+        the pose task, one entry per chain joint. Empty uses the neutral posture (zeros for hinges).
     nullspace_gain: Gain of the posture task, 0 disables it. Gains above 1/dt are capped to 1/dt.
         If the posture task keeps the solver from reaching the pose, the solve is repeated without it.
     enforce_limits: Clamp every solver step to the joint limits.
@@ -398,7 +402,7 @@ Args:
         the model, whose own pose Pinocchio ignores.
     joint_limits: Joint limits for the clamping as a 2 x n matrix, lower limits in the first row and
         upper limits in the second, usually the ``joint_limits`` of the robot config. They replace
-        the limits of the first n joints and must not cover more joints than the model has. None
+        the limits of the chain joints and need one column per chain joint. None
         uses the joint ranges of the MJCF or URDF. Joints with an infinite limit or an empty range
         (lower >= upper) are treated as unlimited. Only used if ``enforce_limits`` is True.
 )doc",

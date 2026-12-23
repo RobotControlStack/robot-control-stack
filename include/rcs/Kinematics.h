@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "Pose.h"
 #include "pinocchio/algorithm/jacobian.hpp"
@@ -18,14 +19,12 @@ namespace common {
 
 class Kinematics {
  public:
-  virtual ~Kinematics(){};
+  virtual ~Kinematics() {};
   virtual std::optional<VectorXd> inverse(
       const Pose& pose, const VectorXd& q0,
       const Pose& tcp_offset = Pose::Identity()) = 0;
   virtual Pose forward(const VectorXd& q0, const Pose& tcp_offset) = 0;
 };
-
-
 
 class Pin : public Kinematics {
  private:
@@ -47,6 +46,14 @@ class Pin : public Kinematics {
   double nullspace_gain;
 
   bool solve(const pinocchio::SE3& oMdes, VectorXd& q, double nullspace_gain);
+  // q indices of the joints that move the frame, base to tip
+  std::vector<Eigen::Index> chain_q;
+  VectorXd q_neutral;
+
+  Eigen::Index chain_size() const;
+  void check_chain_size(const std::string& name, Eigen::Index n) const;
+  VectorXd to_model(const VectorXd& q0, const std::string& name = "q0") const;
+  VectorXd to_chain(const VectorXd& q) const;
 
  public:
   Pin(const std::string& path, const std::string& frame_id, bool urdf,

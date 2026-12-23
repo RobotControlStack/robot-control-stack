@@ -250,8 +250,40 @@ def test_kinematics_joint_limits_override_model_limits():
     assert pin_narrow_limits.forward(q_narrow, NO_TCP_OFFSET).is_close(pose, eps_r=1e-3, eps_t=1e-3)
 
 
-def test_kinematics_joint_limits_more_joints_than_model_raises():
+@pytest.mark.parametrize("n_offset", [-1, 1])
+def test_kinematics_joint_limits_wrong_size_raises(n_offset):
     robot = rcs.ROBOTS[common.RobotType.UR5e]
-    too_many = np.vstack([-np.ones(robot.dof + 1), np.ones(robot.dof + 1)])
+    n = robot.dof + n_offset
     with pytest.raises(ValueError, match="joint_limits"):
-        common.Pin(robot.mjcf_model_path, robot.attachment_site, False, joint_limits=too_many)
+        common.Pin(
+            robot.mjcf_model_path, robot.attachment_site, False, joint_limits=np.vstack([-np.ones(n), np.ones(n)])
+        )
+
+
+@pytest.mark.parametrize("n_offset", [-1, 1])
+def test_kinematics_nullspace_q_wrong_size_raises(n_offset):
+    robot = rcs.ROBOTS[common.RobotType.UR5e]
+    with pytest.raises(ValueError, match="nullspace_q"):
+        common.Pin(robot.mjcf_model_path, robot.attachment_site, False, nullspace_q=np.zeros(robot.dof + n_offset))
+
+
+@pytest.mark.parametrize("n_offset", [-1, 1])
+def test_kinematics_q0_wrong_size_raises(n_offset):
+    robot = rcs.ROBOTS[common.RobotType.UR5e]
+    pin = common.Pin(robot.mjcf_model_path, robot.attachment_site, False)
+    q0 = np.zeros(robot.dof + n_offset)
+    with pytest.raises(ValueError, match="q0"):
+        pin.forward(q0, NO_TCP_OFFSET)
+    with pytest.raises(ValueError, match="q0"):
+        pin.inverse(pin.forward(robot.q_home, NO_TCP_OFFSET), q0, NO_TCP_OFFSET)
+
+
+@pytest.mark.parametrize("robot_name", [common.RobotType.SO101, common.RobotType.Yam, common.RobotType.ElRobot])
+def test_kinematics_leaves_out_integrated_gripper_joints(robot_name):
+    """The MJCF of these robots also holds the gripper joints, which are not on the chain to the attachment site."""
+    robot = rcs.ROBOTS[robot_name]
+    model = mujoco.MjModel.from_xml_path(robot.mjcf_model_path)
+    assert model.njnt > robot.dof
+    pin = common.Pin(robot.mjcf_model_path, robot.attachment_site, False, joint_limits=robot.joint_limits)
+    q_sol = pin.inverse(pin.forward(robot.q_home, NO_TCP_OFFSET), robot.q_home, NO_TCP_OFFSET)
+    assert q_sol is not None and q_sol.shape == (robot.dof,)

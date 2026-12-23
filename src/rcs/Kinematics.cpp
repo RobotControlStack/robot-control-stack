@@ -11,6 +11,7 @@
 #include <pinocchio/parsers/urdf.hpp>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace rcs {
 namespace common {
@@ -47,17 +48,26 @@ Pin::Pin(
         Pose(base.placement.rotation(), base.placement.translation());
   }
 
+  // The model may hold joints that do not move the frame, such as the fingers
+  // of an integrated gripper. q0 and the solution hold only the joints of the
+  // kinematic chain to the frame, in base to tip order.
+  for (const pinocchio::JointIndex j :
+       model.supports[model.frames[this->FRAME_ID].parentJoint]) {
+    if (j == 0) continue;
+    for (int k = 0; k < model.nqs[j]; k++) {
+      this->chain_q.push_back(model.idx_qs[j] + k);
+    }
+  }
+  this->q_neutral = pinocchio::neutral(this->model);
+
   this->q_lower = this->model.lowerPositionLimit;
   this->q_upper = this->model.upperPositionLimit;
   if (joint_limits) {
-    const Eigen::Index n = joint_limits->cols();
-    if (n > this->model.nq) {
-      throw std::invalid_argument("joint_limits has " + std::to_string(n) +
-                                  " columns but the model only has " +
-                                  std::to_string(this->model.nq) + " joints");
+    this->check_chain_size("joint_limits", joint_limits->cols());
+    for (Eigen::Index i = 0; i < this->chain_size(); i++) {
+      this->q_lower[this->chain_q[i]] = (*joint_limits)(0, i);
+      this->q_upper[this->chain_q[i]] = (*joint_limits)(1, i);
     }
-    this->q_lower.head(n) = joint_limits->row(0).transpose();
-    this->q_upper.head(n) = joint_limits->row(1).transpose();
   }
   const double inf = std::numeric_limits<double>::infinity();
   for (Eigen::Index i = 0; i < this->q_lower.size(); i++) {
@@ -70,29 +80,27 @@ Pin::Pin(
   this->enforce_limits = enforce_limits;
 
   this->nullspace_gain = nullspace_gain;
-  this->nullspace_q = VectorXd::Zero(this->model.nq);
-  const Eigen::Index n =
-      std::min<Eigen::Index>(nullspace_q.size(), this->nullspace_q.size());
-  this->nullspace_q.head(n) = nullspace_q.head(n);
+  // an empty nullspace_q keeps the neutral posture
+  this->nullspace_q = nullspace_q.size() == 0
+                          ? this->q_neutral
+                          : this->to_model(nullspace_q, "nullspace_q");
 }
 
 std::optional<VectorXd> Pin::inverse(const Pose& pose, const VectorXd& q0,
                                      const Pose& tcp_offset) {
   rcs::common::Pose new_pose = this->base_pose * pose * tcp_offset.inverse();
   const pinocchio::SE3 oMdes(new_pose.rotation_m(), new_pose.translation());
-  VectorXd q_seed(model.nq);
-  q_seed.setZero();
-  q_seed.head(q0.size()) = q0;
+  VectorXd q_seed = this->to_model(q0);
   // a posture step larger than the remaining distance overshoots
   const double nullspace_gain = std::min(this->nullspace_gain, 1.0 / this->DT);
   if (nullspace_gain > 0.0) {
     VectorXd q = q_seed;
     if (this->solve(oMdes, q, nullspace_gain)) {
-      return q;
+      return this->to_chain(q);
     }
   }
   if (this->solve(oMdes, q_seed, 0.0)) {
-    return q_seed;
+    return this->to_chain(q_seed);
   }
   return std::nullopt;
 }
@@ -145,11 +153,39 @@ bool Pin::solve(const pinocchio::SE3& oMdes, VectorXd& q,
   }
 }
 
+Eigen::Index Pin::chain_size() const {
+  return static_cast<Eigen::Index>(this->chain_q.size());
+}
+
+void Pin::check_chain_size(const std::string& name, Eigen::Index n) const {
+  if (n != this->chain_size()) {
+    throw std::invalid_argument(name + " has " + std::to_string(n) +
+                                " entries but the kinematic chain to the "
+                                "frame has " +
+                                std::to_string(this->chain_size()) + " joints");
+  }
+}
+
+VectorXd Pin::to_model(const VectorXd& q0, const std::string& name) const {
+  this->check_chain_size(name, q0.size());
+  VectorXd q = this->q_neutral;
+  for (Eigen::Index i = 0; i < q0.size(); i++) {
+    q[this->chain_q[i]] = q0[i];
+  }
+  return q;
+}
+
+VectorXd Pin::to_chain(const VectorXd& q) const {
+  VectorXd q0(this->chain_size());
+  for (Eigen::Index i = 0; i < q0.size(); i++) {
+    q0[i] = q[this->chain_q[i]];
+  }
+  return q0;
+}
+
 Pose Pin::forward(const VectorXd& q0, const Pose& tcp_offset) {
   // pose is assumed to be in the robots coordinate frame
-  VectorXd q(model.nq);
-  q.setZero();
-  q.head(q0.size()) = q0;
+  const VectorXd q = this->to_model(q0);
   pinocchio::framesForwardKinematics(model, data, q);
   rcs::common::Pose pose(data.oMf[this->FRAME_ID].rotation(),
                          data.oMf[this->FRAME_ID].translation());
