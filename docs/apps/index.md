@@ -10,8 +10,9 @@ Use the Meta Quest 3 teleoperation examples when you want to collect demonstrati
 - Franka example: [examples/teleop/franka.py](../../examples/teleop/franka.py)
 - YAM example: [examples/teleop/yam.py](../../examples/teleop/yam.py)
 - Rizon 4s example: [examples/teleop/rizon.py](../../examples/teleop/rizon.py)
+- ElRobot example: [examples/teleop/elrobot.py](../../examples/teleop/elrobot.py)
 
-The Franka example supports Meta Quest 3 and GELLO-based setups. The YAM example supports dual-arm Meta Quest 3 teleoperation in simulation or on hardware; install the [YAM extension](../extensions/rcs_yam.md) before using real YAM hardware. The Rizon 4s example teleoperates a dual-arm Rizon 4s setup with Grav grippers via Meta Quest 3, in simulation (`rcs/rizon4s_duo`) or on hardware; install the [Flexiv extension](../extensions/rcs_flexiv.md) before using real Rizon hardware.
+The Franka example supports Meta Quest 3 and GELLO-based setups. The YAM example supports dual-arm Meta Quest 3 teleoperation in simulation or on hardware; install the [YAM extension](../extensions/rcs_yam.md) before using real YAM hardware. The Rizon 4s example teleoperates a dual-arm Rizon 4s setup with Grav grippers via Meta Quest 3, in simulation (`rcs/rizon4s_duo`) or on hardware; install the [Flexiv extension](../extensions/rcs_flexiv.md) before using real Rizon hardware. The ElRobot example drives an ElRobot from its leader arm, in simulation or on hardware; install the [ElRobot extension](../extensions/rcs_elrobot.md) first.
 
 ## Inference
 
