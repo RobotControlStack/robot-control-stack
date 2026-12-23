@@ -347,7 +347,7 @@ class Pin(Kinematics):
         path: str,
         frame_id: str = "fr3_link8",
         urdf: bool = False,
-        nullspace_q: numpy.ndarray[tuple[M], numpy.dtype[numpy.float64]] = ...,
+        nullspace_q: numpy.ndarray[tuple[M], numpy.dtype[numpy.float64]] | None = None,
         nullspace_gain: float = 0.0,
         enforce_limits: bool = True,
         base_frame: str | None = None,
@@ -365,9 +365,11 @@ class Pin(Kinematics):
             frame_id: Frame whose pose forward and inverse refer to, usually the attachment site.
             urdf: Load ``path`` as URDF instead of MJCF.
             nullspace_q: Preferred posture of the joints, used as a secondary task in the null space of
-                the pose task, one entry per chain joint. Empty uses the neutral posture (zeros for hinges).
-            nullspace_gain: Gain of the posture task, 0 disables it. Gains above 1/dt are capped to 1/dt.
-                If the posture task keeps the solver from reaching the pose, the solve is repeated without it.
+                the pose task, one entry per chain joint. None disables the posture task. Must be given
+                together with a positive ``nullspace_gain``.
+            nullspace_gain: Gain of the posture task, 0 if ``nullspace_q`` is None and positive otherwise.
+                Gains above 1/dt are capped to 1/dt. If the posture task keeps the solver from reaching the
+                pose, the solve is repeated without it.
             enforce_limits: Clamp every solver step to the joint limits.
             base_frame: Frame fixed to the world in which poses are expressed. None uses the root body of
                 the model, whose own pose Pinocchio ignores.

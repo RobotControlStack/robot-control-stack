@@ -42,6 +42,7 @@ class Pin : public Kinematics {
   VectorXd q_upper;
   bool enforce_limits;
 
+  // full model configuration, only set if the posture task is enabled
   VectorXd nullspace_q;
   double nullspace_gain;
 
@@ -57,8 +58,8 @@ class Pin : public Kinematics {
 
  public:
   Pin(const std::string& path, const std::string& frame_id, bool urdf,
-      const VectorXd& nullspace_q = VectorXd(), double nullspace_gain = 0.0,
-      bool enforce_limits = true,
+      const std::optional<VectorXd>& nullspace_q = std::nullopt,
+      double nullspace_gain = 0.0, bool enforce_limits = true,
       const std::optional<std::string>& base_frame = std::nullopt,
       const std::optional<Eigen::Matrix<double, 2, Eigen::Dynamic>>&
           joint_limits = std::nullopt);

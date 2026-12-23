@@ -57,7 +57,7 @@ def test_kinematics_identity(robot_name):
     # Test 3: Perturbed configuration. We disable limit clamping here so that
     # reachability of FK(q_perturbed) does not depend on how close q_home sits to
     # a joint limit (e.g. SO101), keeping this a pure IK-convergence check.
-    pin_free = common.Pin(model_path, frame_id, False, np.array([]), 0.0, False)
+    pin_free = common.Pin(model_path, frame_id, False, enforce_limits=False)
 
     np.random.seed(42)
     q_perturbed = q_home + np.random.uniform(-0.1, 0.1, size=q_home.shape)
@@ -82,7 +82,7 @@ def test_kinematics_nullspace_bias(robot_name):
     q_home = robot.q_home
 
     # Clamping off on both so the comparison isolates the null-space term.
-    pin_plain = common.Pin(model_path, frame_id, False, np.array([]), 0.0, False)
+    pin_plain = common.Pin(model_path, frame_id, False, enforce_limits=False)
     pin_ns = common.Pin(model_path, frame_id, False, q_home, 2.0, False)  # bias toward home
 
     # Target the home pose; a seed away from home exercises the redundancy so the
@@ -126,7 +126,7 @@ def test_kinematics_nullspace_large_gain_converges(gain):
 def test_kinematics_nullspace_applies_when_seed_reaches_pose(robot_name):
     """A seed that already reaches the target still moves toward the posture."""
     robot = rcs.ROBOTS[robot_name]
-    pin_plain = common.Pin(robot.mjcf_model_path, robot.attachment_site, False, np.array([]), 0.0, False)
+    pin_plain = common.Pin(robot.mjcf_model_path, robot.attachment_site, False, enforce_limits=False)
     pin_ns = common.Pin(robot.mjcf_model_path, robot.attachment_site, False, robot.q_home, 10.0, False)
     pose_home = pin_plain.forward(robot.q_home, NO_TCP_OFFSET)
     q_seed = robot.q_home.copy()
@@ -264,7 +264,24 @@ def test_kinematics_joint_limits_wrong_size_raises(n_offset):
 def test_kinematics_nullspace_q_wrong_size_raises(n_offset):
     robot = rcs.ROBOTS[common.RobotType.UR5e]
     with pytest.raises(ValueError, match="nullspace_q"):
-        common.Pin(robot.mjcf_model_path, robot.attachment_site, False, nullspace_q=np.zeros(robot.dof + n_offset))
+        common.Pin(
+            robot.mjcf_model_path,
+            robot.attachment_site,
+            False,
+            nullspace_q=np.zeros(robot.dof + n_offset),
+            nullspace_gain=1.0,
+        )
+
+
+@pytest.mark.parametrize(
+    ("nullspace_q", "nullspace_gain"),
+    [(None, 1.0), ("q_home", 0.0), ("q_home", -1.0)],
+)
+def test_kinematics_nullspace_q_and_gain_mismatch_raises(nullspace_q, nullspace_gain):
+    robot = rcs.ROBOTS[common.RobotType.UR5e]
+    q = robot.q_home if nullspace_q == "q_home" else None
+    with pytest.raises(ValueError, match="nullspace_gain"):
+        common.Pin(robot.mjcf_model_path, robot.attachment_site, False, nullspace_q=q, nullspace_gain=nullspace_gain)
 
 
 @pytest.mark.parametrize("n_offset", [-1, 1])

@@ -18,8 +18,8 @@ namespace common {
 
 Pin::Pin(
     const std::string& path, const std::string& frame_id, bool urdf,
-    const VectorXd& nullspace_q, double nullspace_gain, bool enforce_limits,
-    const std::optional<std::string>& base_frame,
+    const std::optional<VectorXd>& nullspace_q, double nullspace_gain,
+    bool enforce_limits, const std::optional<std::string>& base_frame,
     const std::optional<Eigen::Matrix<double, 2, Eigen::Dynamic>>& joint_limits)
     : model() {
   if (urdf) {
@@ -34,14 +34,15 @@ Pin::Pin(
                              (urdf ? "URDF" : "MJCF"));
   }
   this->FRAME_ID = model.getFrameId(frame_id);
-  if (base_frame) {
-    if (!model.existFrame(*base_frame)) {
-      throw std::runtime_error(*base_frame +
+  if (base_frame.has_value()) {
+    if (!model.existFrame(base_frame.value())) {
+      throw std::runtime_error(base_frame.value() +
                                " base frame could not be found in the model");
     }
-    const pinocchio::Frame& base = model.frames[model.getFrameId(*base_frame)];
+    const pinocchio::Frame& base =
+        model.frames[model.getFrameId(base_frame.value())];
     if (base.parentJoint != 0) {
-      throw std::runtime_error(*base_frame +
+      throw std::runtime_error(base_frame.value() +
                                " base frame must not be moved by a joint");
     }
     this->base_pose =
@@ -62,11 +63,11 @@ Pin::Pin(
 
   this->q_lower = this->model.lowerPositionLimit;
   this->q_upper = this->model.upperPositionLimit;
-  if (joint_limits) {
-    this->check_chain_size("joint_limits", joint_limits->cols());
+  if (joint_limits.has_value()) {
+    this->check_chain_size("joint_limits", joint_limits.value().cols());
     for (Eigen::Index i = 0; i < this->chain_size(); i++) {
-      this->q_lower[this->chain_q[i]] = (*joint_limits)(0, i);
-      this->q_upper[this->chain_q[i]] = (*joint_limits)(1, i);
+      this->q_lower[this->chain_q[i]] = joint_limits.value()(0, i);
+      this->q_upper[this->chain_q[i]] = joint_limits.value()(1, i);
     }
   }
   const double inf = std::numeric_limits<double>::infinity();
@@ -79,11 +80,17 @@ Pin::Pin(
   }
   this->enforce_limits = enforce_limits;
 
+  if (nullspace_gain < 0.0) {
+    throw std::invalid_argument("nullspace_gain must not be negative");
+  }
+  if (nullspace_q.has_value() != (nullspace_gain > 0.0)) {
+    throw std::invalid_argument(
+        "nullspace_q and a positive nullspace_gain must be given together");
+  }
   this->nullspace_gain = nullspace_gain;
-  // an empty nullspace_q keeps the neutral posture
-  this->nullspace_q = nullspace_q.size() == 0
-                          ? this->q_neutral
-                          : this->to_model(nullspace_q, "nullspace_q");
+  if (nullspace_q.has_value()) {
+    this->nullspace_q = this->to_model(nullspace_q.value(), "nullspace_q");
+  }
 }
 
 std::optional<VectorXd> Pin::inverse(const Pose& pose, const VectorXd& q0,
