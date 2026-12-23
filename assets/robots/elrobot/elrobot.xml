@@ -50,7 +50,7 @@
   </default>
   <asset>
     <material name="elrobot_primary" rgba="0.168627 0.168627 0.188235 1.000" specular="0.3" shininess="0.3" />
-    <material name="elrobot_accent" rgba="0.223529 0.411765 0.619608 1.000" specular="0.3" shininess="0.3" />
+    <material name="elrobot_accent" rgba="0.168627 0.168627 0.188235 1.000" specular="0.3" shininess="0.3" />
     <material name="elrobot_motor" rgba="0.078431 0.078431 0.086275 1.000" specular="0.3" shininess="0.3" />
     <material name="elrobot_camera" rgba="0.227451 0.227451 0.243137 1.000" specular="0.3" shininess="0.3" />
     <mesh name="base" file="visual/base.stl" />
