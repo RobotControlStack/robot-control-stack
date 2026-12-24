@@ -28,8 +28,8 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 ENV PATH="/opt/venv/bin:/root/.local/bin:${PATH}" \
     VIRTUAL_ENV=/opt/venv
 
-RUN uv python install 3.11 \
-    && uv venv --python 3.11 /opt/venv \
+RUN uv python install 3.12 \
+    && uv venv --python 3.12 /opt/venv \
     && python -m ensurepip --upgrade
 
 # Install the ZED Python bindings into the same virtualenv used by the project.

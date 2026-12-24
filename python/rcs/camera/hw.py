@@ -236,11 +236,7 @@ class HardwareCameraSet(BaseCameraSet):
             self.rate_limiter()
 
     def calibrate(self) -> bool:
-        for camera in self.cameras:
-            c = camera.calibrate()
-            if c is None:
-                return False
-        return True
+        return all(camera.calibrate() for camera in self.cameras)
 
     def polling_thread(self, warm_up: bool = True):
         for camera in self.cameras:

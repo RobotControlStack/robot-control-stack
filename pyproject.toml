@@ -74,6 +74,10 @@ dev = [
   "twine~=6.0",
 ]
 build_deps = [
+  "setuptools",
+  "cmake",
+  "ninja",
+  "pybind11",
   "mujoco==4.0.1",
   "pin==3.7.0",
   "cmeel-urdfdom<5",
@@ -86,10 +90,14 @@ build = ["cp311-*", "cp312-*", "cp313-*"]
 skip = ["*-musllinux*"]
 before-build = "pip install --upgrade pip && pip install --group {package}/pyproject.toml:build_deps  wheel setuptools cmake ninja"
 environment = { SKBUILD_BUILD_DIR = "/tmp/rcs-build/{wheel_tag}" }
+# import check of the built wheel (as the macOS CI job does), with the assets of this checkout
+test-command = "RCS_PREFIX={project} python -c 'import rcs; from rcs import _core; import rcs.sim.sim'"
 
 [tool.cibuildwheel.linux]
-archs = ["x86_64"]
+# auto64: the 64 bit arch of the build machine (x86_64 or aarch64), override with --archs / CIBW_ARCHS_LINUX
+archs = ["auto64"]
 manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
 before-all = "yum install -y epel-release && yum install -y libXi-devel libXcursor-devel libXinerama-devel libXrandr-devel glfw-devel"
 repair-wheel-command = "auditwheel repair -w {dest_dir} {wheel} --exclude libmujoco.so.4.0.1 --exclude libpinocchio_default.so.3.7.0 --exclude libpinocchio_parsers.so.3.7.0"
 

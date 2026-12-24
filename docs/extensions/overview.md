@@ -3,9 +3,13 @@
 RCS is designed to be modular. Core functionality is kept minimal, while specific hardware support and additional features are provided through **extensions**.
 
 ```{note}
-Extensions are supported on **Linux only**. The core `rcs-core` package (MuJoCo
-simulation + Python API) also runs on macOS (Apple Silicon / arm64), but the
-hardware extensions are not supported there.
+Extensions are supported on **Linux only** (x86_64 and aarch64). The core
+`rcs-core` package (MuJoCo simulation + Python API) also runs on macOS (Apple
+Silicon / arm64), but the hardware extensions are not supported there.
+
+On aarch64, some vendor SDKs do not publish wheels for every Python version:
+`rcs_realsense` needs Python 3.12 and `rcs_ur5e` builds `ur_rtde` from source
+(needs `cmake` and Boost).
 ```
 
 ## What is an Extension?
