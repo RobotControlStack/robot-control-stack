@@ -4,9 +4,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import rcs
-from rcs import common
-
 from rcs_so101 import calibrate, hw
 from rcs_so101.hw import (
     ALL_MOTORS,
@@ -24,6 +21,9 @@ from rcs_so101.utils import (
     decode_sign_magnitude,
     encode_sign_magnitude,
 )
+
+import rcs
+from rcs import common
 
 LIMITS = np.asarray(rcs.ROBOTS[common.RobotType.SO101].joint_limits)
 HOME = np.asarray(rcs.ROBOTS[common.RobotType.SO101].q_home)
@@ -111,11 +111,11 @@ class FakeBuses:
         return [call for call in self.calls if not call[0].startswith("read_")]
 
 
-class FakeIK:
-    def forward(self, q, *args):
+class FakeIK(common.Kinematics):
+    def forward(self, q0, tcp_offset=None):
         return common.Pose()
 
-    def inverse(self, pose, q0, *args):
+    def inverse(self, pose, q0, tcp_offset=None):
         return q0
 
 

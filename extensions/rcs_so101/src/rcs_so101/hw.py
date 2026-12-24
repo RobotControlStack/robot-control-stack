@@ -29,10 +29,8 @@ from pathlib import Path
 
 import numpy as np
 import st3215_bus
-from rcs import common
 from rcs.common_typing import RobotConfigKwargs
 from rcs.utils import SimpleFrameRate
-
 from rcs_so101.utils import (
     BUS,
     OFFSET_SIGN_BIT,
@@ -43,6 +41,8 @@ from rcs_so101.utils import (
     read_eeprom_complete,
     write_eeprom_checked,
 )
+
+from rcs import common
 
 logger = logging.getLogger(__name__)
 

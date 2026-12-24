@@ -15,7 +15,6 @@ import threading
 from pathlib import Path
 
 import st3215_bus
-
 from rcs_so101.hw import ALL_MOTORS, MOTOR_IDS, POSITION_MODE
 from rcs_so101.utils import (
     BUS,
@@ -59,7 +58,12 @@ def record_ranges(bus: st3215_bus.Buses) -> tuple[dict[int, int], dict[int, int]
     """Track the extreme positions of the recorded motors until ENTER is pressed."""
     names = {motor: name for name, motor in MOTOR_IDS.items()}
     done = threading.Event()
-    threading.Thread(target=lambda: (input(), done.set()), daemon=True).start()
+
+    def wait_for_enter() -> None:
+        input()
+        done.set()
+
+    threading.Thread(target=wait_for_enter, daemon=True).start()
     start = read_all(bus)
     mins = {motor: start[motor] for motor in RECORDED_MOTORS}
     maxes = dict(mins)
