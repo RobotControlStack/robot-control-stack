@@ -1,7 +1,7 @@
 from rcs_so101._core import __version__
 from rcs_so101._core.so101_ik import SO101IK
 
-from . import configs, creators, hw
+from . import configs, creators, hw, utils
 from .creators import RCSSO101ConfigEnvCreator
 from .hw import SO101, SO101Config, SO101Gripper
 
@@ -9,6 +9,7 @@ __all__ = [
     "configs",
     "creators",
     "hw",
+    "utils",
     "SO101IK",
     "RCSSO101ConfigEnvCreator",
     "SO101",
