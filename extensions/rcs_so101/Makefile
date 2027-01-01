@@ -37,3 +37,11 @@ stubgen:
 
 
 .PHONY: cppcheckformat cppformat cpplint gcccompile clangcompile stubgen
+
+# Python
+PYTEST_SRC = tests
+
+pytest:
+	python -m pytest ${PYTEST_SRC}
+
+.PHONY: pytest

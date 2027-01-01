@@ -15,7 +15,7 @@ build-backend = "scikit_build_core.build"
 name = "rcs_so101"
 version = "0.7.4"
 description = "RCS SO101 module"
-dependencies = ["rcs-core>=0.7.4", "lerobot==0.3.3"]
+dependencies = ["rcs-core>=0.7.4", "st3215-bus>=0.1.1"]
 readme = "README.md"
 license = "Apache-2.0"
 maintainers = [{ name = "Tobias Juelg", email = "tobias.juelg@utn.de" }]

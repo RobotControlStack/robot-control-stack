@@ -72,6 +72,13 @@ The arms stand 30 cm apart in y and are each tilted by 45 degrees about x away f
 4. run `python examples/teleop/elrobot.py`, or `python examples/teleop/elrobot.py --record` to record every episode to `DATASET_PATH`
 5. press `s` to sync the follower to the leader (3 s) and follow, `r` to mark a failure and reset, Ctrl+C once to end (on hardware the arm sinks to rest over 3 s first)
 
+## Teleoperation of an SO101 with its leader arm
+[`so101.py`](so101.py) drives an [SO101](https://robotcontrolstack.org/extensions/rcs_so101) from its leader arm, in simulation or on hardware. Run all commands from the repository root.
+1. install the [SO101 extension](https://robotcontrolstack.org/extensions/rcs_so101) and pynput (`pip install pynput`)
+2. put the calibrations of both arms into one directory as `<id>.json`, files from `lerobot-calibrate` work unchanged, or calibrate with `python -m rcs_so101.calibrate`
+3. run `python examples/teleop/so101.py --leader-port <LEADER_PORT> --calibration-dir <DIR> --leader-id <LEADER_ID>` for simulation, add `--hardware --follower-port <FOLLOWER_PORT> --follower-id <FOLLOWER_ID>` for the follower arm and `--record` to record every episode
+4. press `s` to sync the follower to the leader (3 s) and follow, `space` to start recording, `x` to mark a success or `r` a failure (both save the episode and reset), Ctrl+C to end (on hardware the follower moves home first)
+
 ## Teleoperation with Franka GELLO Duo
 Teleoperate your Franka Duo using the [Franka GELLO Duo](https://franka.de/de-de/product-prototypes).
 Install dependencies via
