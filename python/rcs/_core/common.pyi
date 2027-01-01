@@ -105,7 +105,7 @@ class CartesianSetpoint:
     @property
     def twist(self) -> numpy.ndarray[tuple[typing.Literal[6]], numpy.dtype[numpy.float64]]: ...
 
-class ControllerState:
+class ControllerState(typing.Generic[M]):
     coriolis: numpy.ndarray[tuple[M], numpy.dtype[numpy.float64]]
     dq: numpy.ndarray[tuple[M], numpy.dtype[numpy.float64]]
     dt: float
@@ -349,7 +349,7 @@ class JointInterpolator:
     ) -> None: ...
     def step(self, dt: float) -> JointSetpoint: ...
 
-class JointPDConfig:
+class JointPDConfig(typing.Generic[M]):
     kd: numpy.ndarray[tuple[M], numpy.dtype[numpy.float64]]
     kp: numpy.ndarray[tuple[M], numpy.dtype[numpy.float64]]
     def __copy__(self) -> typing.Any: ...
@@ -386,7 +386,7 @@ class Kinematics:
         self, pose: Pose, q0: numpy.ndarray[tuple[M], numpy.dtype[numpy.float64]], tcp_offset: Pose = ...
     ) -> numpy.ndarray[tuple[M], numpy.dtype[numpy.float64]] | None: ...
 
-class OSCConfig:
+class OSCConfig(typing.Generic[M]):
     kp_nullspace: float
     kp_orientation: numpy.ndarray[tuple[typing.Literal[3]], numpy.dtype[numpy.float64]]
     kp_position: numpy.ndarray[tuple[typing.Literal[3]], numpy.dtype[numpy.float64]]
@@ -661,7 +661,7 @@ class RotVec:
         self,
     ) -> numpy.ndarray[tuple[typing.Literal[3], typing.Literal[3]], numpy.dtype[numpy.float64]]: ...
 
-class SafetyConfig:
+class SafetyConfig(typing.Generic[M]):
     deceleration: numpy.ndarray[tuple[M], numpy.dtype[numpy.float64]]
     limit_damping: numpy.ndarray[tuple[M], numpy.dtype[numpy.float64]]
     max_torque_rate: float
