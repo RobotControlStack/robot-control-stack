@@ -9,7 +9,6 @@ At connect the leader's torque is disabled and its calibration registers are che
 the file's values are written to servos that differ, as for the follower. Apart from that the leader is only read.
 """
 
-import copy
 import logging
 import threading
 from dataclasses import dataclass, field
@@ -20,6 +19,7 @@ import numpy as np
 import st3215_bus
 from rcs.envs.base import ControlMode, RelativeTo
 from rcs.operator.interface import BaseOperator, BaseOperatorConfig, TeleopCommands
+from rcs.operator.keyboard import KeyboardCommands, KeyboardKeys
 from rcs.sim.sim import Sim
 from rcs.utils import SimpleFrameRate
 from rcs_so101.hw import ALL_MOTORS, GRIPPER_MOTOR, READ_ATTEMPTS, SO101Calibration
@@ -27,17 +27,6 @@ from rcs_so101.utils import BUS, decode_positions, write_eeprom_checked
 
 import rcs
 from rcs import common
-
-# pynput raises an ImportError also when it is installed but cannot reach the desktop session, e.g. over SSH
-# without DISPLAY, so the error is kept for the warning.
-PYNPUT_IMPORT_ERROR: ImportError | None = None
-try:
-    from pynput import keyboard
-
-    HAS_PYNPUT = True
-except ImportError as e:
-    HAS_PYNPUT = False
-    PYNPUT_IMPORT_ERROR = e
 
 logger = logging.getLogger(__name__)
 
@@ -135,10 +124,7 @@ class SO101LeaderOperator(BaseOperator):
         super().__init__(config, sim)
         self.config: SO101LeaderConfig
         self._resource_lock = threading.Lock()
-        self._cmd_lock = threading.Lock()
-
         self._exit_requested = False
-        self._commands = TeleopCommands()
 
         self.controller_names = list(self.config.arms.keys())
 
@@ -153,45 +139,10 @@ class SO101LeaderOperator(BaseOperator):
                 leader.close()
             raise
 
-        if HAS_PYNPUT:
-            self._listener = keyboard.Listener(on_press=self._on_press)
-            self._listener.start()
-            logger.info("Keys:\n%s", self.key_help())
-        else:
-            logger.warning("pynput could not be imported, keyboard triggers disabled: %s", PYNPUT_IMPORT_ERROR)
-
-    def key_help(self) -> str:
-        """One line per key and what it does."""
-        cfg = self.config
-        return "\n".join(
-            f"  {'space' if key == ' ' else key}: {action}"
-            for key, action in [
-                (cfg.sync_key, "move the robot to the leader within 3 seconds, then follow it"),
-                (cfg.record_key, "start recording the episode"),
-                (cfg.success_key, "mark the episode as successful, save it and reset"),
-                (cfg.failure_key, "mark the episode as failed, save it and reset"),
-            ]
-        )
-
-    def _on_press(self, key):
-        # pynput reports the space bar as `Key.space`, which has no character
-        char = " " if HAS_PYNPUT and key == keyboard.Key.space else getattr(key, "char", None)
-        cfg = self.config
-        with self._cmd_lock:
-            if char == cfg.sync_key:
-                self._commands.sync_position = True
-            elif char == cfg.record_key:
-                self._commands.record = True
-            elif char == cfg.success_key:
-                self._commands.success = True
-            elif char == cfg.failure_key:
-                self._commands.failure = True
+        self.keyboard = KeyboardCommands(self.config.keys)
 
     def consume_commands(self) -> TeleopCommands:
-        with self._cmd_lock:
-            cmds = copy.copy(self._commands)
-            self._commands = TeleopCommands()
-            return cmds
+        return self.keyboard.consume()
 
     def reset_operator_state(self):
         # the leader is absolute, there is no internal state to reset
@@ -226,8 +177,7 @@ class SO101LeaderOperator(BaseOperator):
 
     def close(self):
         self._exit_requested = True
-        if HAS_PYNPUT and hasattr(self, "_listener"):
-            self._listener.stop()
+        self.keyboard.close()
         if self.is_alive() and threading.current_thread() != self:
             self.join(timeout=1.0)
         for leader in self._leaders.values():
@@ -239,8 +189,4 @@ class SO101LeaderConfig(BaseOperatorConfig):
     operator_class: type[BaseOperator] = field(default=SO101LeaderOperator)
     # One leader per robot, keyed by the name of the robot it drives: {"right": SO101LeaderArmConfig(...)}
     arms: dict[str, SO101LeaderArmConfig] = field(default_factory=lambda: {"right": SO101LeaderArmConfig()})
-    # Keys of the teleop commands, " " is the space bar.
-    sync_key: str = "s"
-    record_key: str = " "
-    success_key: str = "x"
-    failure_key: str = "r"
+    keys: KeyboardKeys = field(default_factory=KeyboardKeys)

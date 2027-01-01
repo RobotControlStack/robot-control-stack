@@ -6,7 +6,6 @@ trigger, gives its gripper width. Each leader is mapped through its own NormaCor
 of the model, like the follower, so both arms agree on the joint angles.
 """
 
-import copy
 import logging
 import threading
 from dataclasses import dataclass, field
@@ -17,6 +16,7 @@ import numpy as np
 import st3215_bus
 from rcs.envs.base import ControlMode, RelativeTo
 from rcs.operator.interface import BaseOperator, BaseOperatorConfig, TeleopCommands
+from rcs.operator.keyboard import KeyboardCommands, KeyboardKeys
 from rcs.sim.sim import Sim
 from rcs.utils import SimpleFrameRate
 from rcs_elrobot.hw import (
@@ -30,17 +30,6 @@ from rcs_elrobot.hw import (
 
 import rcs
 from rcs import common
-
-# pynput raises an ImportError also when it is installed but cannot reach the desktop session, e.g. over SSH
-# without DISPLAY, so the error is kept for the warning.
-PYNPUT_IMPORT_ERROR: ImportError | None = None
-try:
-    from pynput import keyboard
-
-    HAS_PYNPUT = True
-except ImportError as e:
-    HAS_PYNPUT = False
-    PYNPUT_IMPORT_ERROR = e
 
 logger = logging.getLogger(__name__)
 
@@ -140,10 +129,7 @@ class ElRobotLeaderOperator(BaseOperator):
         super().__init__(config, sim)
         self.config: ElRobotLeaderConfig
         self._resource_lock = threading.Lock()
-        self._cmd_lock = threading.Lock()
-
         self._exit_requested = False
-        self._commands = TeleopCommands()
 
         self.controller_names = list(self.config.arms.keys())
 
@@ -158,29 +144,10 @@ class ElRobotLeaderOperator(BaseOperator):
                 leader.close()
             raise
 
-        if HAS_PYNPUT:
-            self._listener = keyboard.Listener(on_press=self._on_press)
-            self._listener.start()
-        else:
-            logger.warning("pynput could not be imported, keyboard triggers disabled: %s", PYNPUT_IMPORT_ERROR)
-
-    def _on_press(self, key):
-        try:
-            if hasattr(key, "char"):
-                if key.char == "s":
-                    with self._cmd_lock:
-                        self._commands.sync_position = True
-                elif key.char == "r":
-                    with self._cmd_lock:
-                        self._commands.failure = True
-        except AttributeError:
-            pass
+        self.keyboard = KeyboardCommands(self.config.keys)
 
     def consume_commands(self) -> TeleopCommands:
-        with self._cmd_lock:
-            cmds = copy.copy(self._commands)
-            self._commands = TeleopCommands()
-            return cmds
+        return self.keyboard.consume()
 
     def reset_operator_state(self):
         # the leader is absolute, there is no internal state to reset
@@ -215,8 +182,7 @@ class ElRobotLeaderOperator(BaseOperator):
 
     def close(self):
         self._exit_requested = True
-        if HAS_PYNPUT and hasattr(self, "_listener"):
-            self._listener.stop()
+        self.keyboard.close()
         if self.is_alive() and threading.current_thread() != self:
             self.join(timeout=1.0)
         for leader in self._leaders.values():
@@ -228,3 +194,4 @@ class ElRobotLeaderConfig(BaseOperatorConfig):
     operator_class: type[BaseOperator] = field(default=ElRobotLeaderOperator)
     # One leader per robot, keyed by the name of the robot it drives: {"right": ElRobotLeaderArmConfig(...)}
     arms: dict[str, ElRobotLeaderArmConfig] = field(default_factory=lambda: {"right": ElRobotLeaderArmConfig()})
+    keys: KeyboardKeys = field(default_factory=KeyboardKeys)

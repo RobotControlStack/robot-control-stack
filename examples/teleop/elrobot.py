@@ -13,10 +13,12 @@ serial port.
 Keys:
 - s: moves the robot to the leader within 3 seconds, then it follows the leader. Until s is pressed the robot
   holds its position.
-- r: marks the episode as failed and resets the env, press s to follow the leader again.
+- space: starts recording the episode to DATASET_PATH.
+- x: marks the episode as successful, saves it and resets the env, press s to follow the leader again.
+- r: marks the episode as failed, saves it and resets the env, press s to follow the leader again.
 - Ctrl+C: ends the session.
 
-With --record, each episode is recorded to DATASET_PATH, starting with its reset.
+With --record, every episode is recorded from its reset on, without pressing space.
 """
 
 import argparse
@@ -114,8 +116,8 @@ def get_env(record: bool):
         env_rel = scene.create_env(sim_cfg_data)
         operator = ElRobotLeaderOperator(config, env_rel.get_wrapper_attr("sim"))
 
-    # The leader has no record button. With --record every episode is recorded from its reset on, without it the
-    # StorageWrapper only records on a record command, like in yam.py.
+    # With --record every episode is recorded from its reset on, without it the StorageWrapper only records after
+    # the record key (space) was pressed.
     env_rel = StorageWrapper(
         env_rel,
         DATASET_PATH,
@@ -133,8 +135,7 @@ def main():
     parser.add_argument(
         "--record",
         action="store_true",
-        help="record every episode from its reset to DATASET_PATH; without it StorageWrapper is still in place, "
-        "like examples/teleop/yam.py, but only records on a record command",
+        help="record every episode from its reset to DATASET_PATH, without pressing space",
     )
     args = parser.parse_args()
     env_rel, operator = get_env(args.record)

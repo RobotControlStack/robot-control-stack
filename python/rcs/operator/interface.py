@@ -164,7 +164,7 @@ class TeleopLoop:
             if not self._synced:
                 # Still waiting for sync, step the env with "hold" actions
                 if int(time.time()) % 5 == 0 and int(time.time() * self.env_frequency) % self.env_frequency == 0:
-                    print("Waiting for sync... (Press 's' on GELLO/Keyboard to sync)")
+                    print("Waiting for sync... (press the sync key, 's' by default)")
 
                 hold_actions = {}
                 for robot_name in self.env.get_wrapper_attr("envs"):

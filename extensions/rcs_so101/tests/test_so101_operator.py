@@ -7,7 +7,9 @@ import numpy as np
 import pytest
 from rcs.envs.base import ControlMode, CoverWrapper, MultiRobotWrapper, RelativeTo
 from rcs.envs.configs import EmptyWorldSO101
+from rcs.operator import keyboard as rcs_keyboard
 from rcs.operator.interface import TeleopCommands, TeleopLoop
+from rcs.operator.keyboard import KeyboardKeys
 from rcs_so101 import hw, operator
 from rcs_so101.configs import DefaultSO101HardwareEnv
 from rcs_so101.hw import ALL_MOTORS, GRIPPER_MOTOR, SO101Calibration
@@ -32,8 +34,8 @@ def _fakes(monkeypatch):
     FakeBuses.instances = []
     monkeypatch.setattr(hw.st3215_bus, "Buses", FakeBuses)
     monkeypatch.setattr(hw, "READ_MAX_AGE", 0.0)
-    # no keyboard listener in the tests, `_on_press` is called directly
-    monkeypatch.setattr(operator, "HAS_PYNPUT", False)
+    # no keyboard listener in the tests, `keyboard.on_press` is called directly
+    monkeypatch.setattr(rcs_keyboard, "HAS_PYNPUT", False)
 
 
 @pytest.fixture()
@@ -232,69 +234,17 @@ def test_consume_action_format(tmp_path, arm_cfg, leader_cal):
         op.close()
 
 
-def test_keyboard_commands(op):
-    assert op.consume_commands() == TeleopCommands()
-    op._on_press(SimpleNamespace(char="s"))
-    cmds = op.consume_commands()
-    assert cmds.sync_position
-    assert not cmds.failure
-    # edge triggered
-    assert op.consume_commands() == TeleopCommands()
-    op._on_press(SimpleNamespace(char="r"))
-    assert op.consume_commands() == TeleopCommands(failure=True)
-    op._on_press(SimpleNamespace(char="x"))
-    assert op.consume_commands() == TeleopCommands(success=True)
-    op._on_press(SimpleNamespace(char=" "))
-    assert op.consume_commands() == TeleopCommands(record=True)
-    # other keys and special keys without a character do nothing
-    op._on_press(SimpleNamespace(char="q"))
-    op._on_press(SimpleNamespace(char=None))
-    op._on_press(object())
-    assert op.consume_commands() == TeleopCommands()
-
-
-def test_configured_keys(arm_cfg):
-    op = SO101LeaderOperator(
-        SO101LeaderConfig(arms={"right": arm_cfg}, sync_key="a", record_key="b", success_key="c", failure_key="d")
-    )
+def test_keyboard_commands(arm_cfg):
+    # the keys are handled by rcs.operator.keyboard, tested there, the operator passes its configured keys on
+    op = SO101LeaderOperator(SO101LeaderConfig(arms={"right": arm_cfg}, keys=KeyboardKeys(sync="a")))
     try:
-        for char, expected in [
-            ("a", TeleopCommands(sync_position=True)),
-            ("b", TeleopCommands(record=True)),
-            ("c", TeleopCommands(success=True)),
-            ("d", TeleopCommands(failure=True)),
-        ]:
-            op._on_press(SimpleNamespace(char=char))
-            assert op.consume_commands() == expected
-        op._on_press(SimpleNamespace(char="s"))
         assert op.consume_commands() == TeleopCommands()
+        op.keyboard.on_press(SimpleNamespace(char="a"))
+        assert op.consume_commands() == TeleopCommands(sync_position=True)
+        op.keyboard.on_press(SimpleNamespace(char="r"))
+        assert op.consume_commands() == TeleopCommands(failure=True)
     finally:
         op.close()
-
-
-def test_key_help_lists_every_key(op):
-    lines = op.key_help().splitlines()
-    assert [line.split(":")[0].strip() for line in lines] == ["s", "space", "x", "r"]
-
-
-def test_keyboard_commands_with_pynput(monkeypatch, op):
-    keyboard = pytest.importorskip("pynput.keyboard")
-    monkeypatch.setattr(operator, "HAS_PYNPUT", True)
-    op._on_press(keyboard.Key.space)
-    assert op.consume_commands() == TeleopCommands(record=True)
-    op._on_press(keyboard.KeyCode.from_char("x"))
-    assert op.consume_commands() == TeleopCommands(success=True)
-    # other special keys do nothing
-    op._on_press(keyboard.Key.enter)
-    assert op.consume_commands() == TeleopCommands()
-
-
-def test_without_pynput_keyboard_is_disabled(monkeypatch, arm_cfg, caplog):
-    monkeypatch.setattr(operator, "PYNPUT_IMPORT_ERROR", ImportError("failed to acquire X connection"))
-    with caplog.at_level(logging.WARNING, logger=operator.__name__):
-        op = SO101LeaderOperator(SO101LeaderConfig(arms={"right": arm_cfg}))
-    op.close()
-    assert "keyboard triggers disabled: failed to acquire X connection" in caplog.text
 
 
 def drive(monkeypatch, tele: TeleopLoop, steps: int, on_step: typing.Callable[[int], None]):

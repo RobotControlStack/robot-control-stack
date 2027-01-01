@@ -45,4 +45,4 @@ python examples/teleop/so101.py --hardware --leader-port /dev/ttyACM1 --follower
 ```
 
 Press `s` to move the follower to the leader within 3 seconds and follow it, `space` to start recording, `x` to mark the episode successful, `r` to mark it failed (both save it and reset), Ctrl+C to end.
-The keys are printed at start-up and can be changed in `SO101LeaderConfig`.
+The keys are printed at start-up and can be changed with `SO101LeaderConfig(keys=KeyboardKeys(...))` from `rcs.operator.keyboard`.
