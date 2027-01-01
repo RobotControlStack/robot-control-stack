@@ -127,7 +127,7 @@ def main() -> None:
         print(f"Joints [deg]: {format_joints(robot.get_joint_position())}, home: {format_joints(robot_config.q_home)}")
 
         input("Press Enter for a small cartesian move down...")
-        start_pose = robot.ik.forward(commanded, common.Pose()) * robot_config.tcp_offset
+        start_pose = robot.ik.forward(commanded, common.Pose()) * robot_config.end_effector.tcp_offset
         steps = int(RATE)
         for i in range(1, steps + 1):
             target_pose = common.Pose(
