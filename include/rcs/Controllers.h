@@ -14,16 +14,15 @@ namespace rcs {
 namespace common {
 
 // Joint-space PD around the interpolated setpoint:
-//   tau = kp (q_d - q) + kd (dq_d - dq) + coriolis
-// dq_d is 0 by default (velocity_feedforward false, as the FR3 joint
-// controller and libfranka's joint impedance example): with streamed goals
-// the setpoint velocity of the interpolator jumps with every goal and the
-// feed-forward kicks the torques at the goal rate.
+//   tau = kp (q_d - q) - kd dq + coriolis
+// The damping is towards zero velocity, as in the FR3 joint controller and
+// libfranka's joint impedance example: with streamed goals the setpoint
+// velocity of the interpolator jumps with every goal, so damping towards it
+// kicks the torques at the goal rate.
 class JointPD : public JointController {
  public:
   JointPD(const VectorXd& kp, const VectorXd& kd,
-          std::shared_ptr<JointInterpolator> interpolator,
-          bool velocity_feedforward = false);
+          std::shared_ptr<JointInterpolator> interpolator);
   void reset(const ControllerState& state) override;
   void set_goal(const VectorXd& q_goal,
                 std::optional<double> duration = std::nullopt) override;
@@ -33,7 +32,6 @@ class JointPD : public JointController {
   VectorXd kp;
   VectorXd kd;
   std::shared_ptr<JointInterpolator> interpolator;
-  bool velocity_feedforward;
 };
 
 struct OSCConfig {
@@ -53,18 +51,12 @@ struct OSCConfig {
   // 0.1 / 0.5 / 0.5 to joints 5-7 only, with which this OSC turns joints 1, 3
   // and 5 for a rotation about the tool axis.)
   VectorXd residual_mass;
-  // Damp towards zero velocity (false, as the FR3 OSC) or towards the setpoint
-  // velocity of the interpolator (true: tighter tracking of smooth goals).
-  // With streamed teleop goals the setpoint velocity jumps with every goal
-  // (hand jitter over one period), so the feed-forward kicks the torques at
-  // the goal rate.
-  bool velocity_feedforward = false;
 };
 
 // Operational-space control (Khatib), critically damped (kd = 2 sqrt(kp)),
 // with a posture task in the null space:
-//   F    = kp e + kd (v_d - v)          e: position and rotation error,
-//                                       v_d: 0 or the setpoint velocity
+//   F    = kp e - kd v                  e: position and rotation error,
+//                                       v: TCP twist
 //   tau  = J' L F + N' tau_posture + coriolis
 // with the task-space inertia L = (J M^-1 J')^-1 and N the dynamically
 // consistent null-space projector. Position and orientation are coupled

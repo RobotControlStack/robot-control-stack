@@ -539,9 +539,8 @@ Args:
   py::class_<rcs::common::JointPD, rcs::common::JointController,
              std::shared_ptr<rcs::common::JointPD>>(common, "JointPD")
       .def(py::init<const rcs::common::VectorXd&, const rcs::common::VectorXd&,
-                    std::shared_ptr<rcs::common::JointInterpolator>, bool>(),
-           py::arg("kp"), py::arg("kd"), py::arg("interpolator"),
-           py::arg("velocity_feedforward") = false);
+                    std::shared_ptr<rcs::common::JointInterpolator>>(),
+           py::arg("kp"), py::arg("kd"), py::arg("interpolator"));
 
   py::class_<rcs::common::OSCConfig>(common, "OSCConfig")
       .def(py::init<>())
@@ -549,22 +548,16 @@ Args:
       .def_readwrite("kp_orientation", &rcs::common::OSCConfig::kp_orientation)
       .def_readwrite("kp_nullspace", &rcs::common::OSCConfig::kp_nullspace)
       .def_readwrite("nullspace_q", &rcs::common::OSCConfig::nullspace_q)
-      .def_readwrite("residual_mass", &rcs::common::OSCConfig::residual_mass)
-      .def_readwrite("velocity_feedforward",
-                     &rcs::common::OSCConfig::velocity_feedforward);
+      .def_readwrite("residual_mass", &rcs::common::OSCConfig::residual_mass);
 
   py::class_<rcs::common::JointPDConfig>(common, "JointPDConfig")
       .def(py::init([](const rcs::common::VectorXd& kp,
-                       const rcs::common::VectorXd& kd,
-                       bool velocity_feedforward) {
-             return rcs::common::JointPDConfig{kp, kd, velocity_feedforward};
+                       const rcs::common::VectorXd& kd) {
+             return rcs::common::JointPDConfig{kp, kd};
            }),
-           py::arg("kp"), py::arg("kd"),
-           py::arg("velocity_feedforward") = false)
+           py::arg("kp"), py::arg("kd"))
       .def_readwrite("kp", &rcs::common::JointPDConfig::kp)
-      .def_readwrite("kd", &rcs::common::JointPDConfig::kd)
-      .def_readwrite("velocity_feedforward",
-                     &rcs::common::JointPDConfig::velocity_feedforward);
+      .def_readwrite("kd", &rcs::common::JointPDConfig::kd);
 
   py::class_<rcs::common::OSC, rcs::common::CartesianController,
              std::shared_ptr<rcs::common::OSC>>(common, "OSC")
