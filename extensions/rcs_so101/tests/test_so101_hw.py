@@ -21,6 +21,7 @@ from rcs_so101.utils import (
     decode_sign_magnitude,
     encode_sign_magnitude,
 )
+from typer.testing import CliRunner
 
 import rcs
 from rcs import common
@@ -335,7 +336,10 @@ def test_calibrate_procedure(monkeypatch, tmp_path):
 
     monkeypatch.setattr(calibrate, "read_all", read_all)
     monkeypatch.setattr("builtins.input", lambda *_: "")
-    calibrate.main(["--port", "/dev/fake", "--id", "follower", "--calibration-dir", str(tmp_path)])
+    result = CliRunner().invoke(
+        calibrate.app, ["--port", "/dev/fake", "--id", "follower", "--calibration-dir", str(tmp_path)]
+    )
+    assert result.exit_code == 0, result.output
 
     doc = json.loads((tmp_path / "follower.json").read_text())
     assert set(doc) == set(MOTOR_IDS)

@@ -1,6 +1,6 @@
 """Calibrate an SO101 arm and write a lerobot compatible calibration file.
 
-    python -m rcs_so101.calibrate --port /dev/ttyACM0 --id follower --calibration-dir calibration
+`python -m rcs_so101.calibrate --port /dev/ttyACM0 --id follower --calibration-dir calibration`
 
 The procedure is lerobot's (as of lerobot 0.7.1): with torque off, move the arm to the middle of its range of
 motion, which becomes the half turn position (count 2047) of every motor, then move every joint but the wrist
@@ -9,12 +9,13 @@ encoder as its range. The homing offsets and ranges are written to the servos an
 The result is interchangeable with a calibration made by `lerobot-calibrate`.
 """
 
-import argparse
 import logging
 import threading
 from pathlib import Path
+from typing import Annotated
 
 import st3215_bus
+import typer
 from rcs_so101.hw import ALL_MOTORS, MOTOR_IDS, POSITION_MODE
 from rcs_so101.utils import (
     BUS,
@@ -123,19 +124,22 @@ def calibrate(bus: st3215_bus.Buses) -> dict[str, MotorCalibration]:
     }
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--port", default="/dev/ttyACM0", help="serial port of the arm (default /dev/ttyACM0)")
-    parser.add_argument("--id", default="follower", help="name of the calibration file (default follower)")
-    parser.add_argument("--calibration-dir", default=".", help="directory of the calibration file (default .)")
-    parser.add_argument("--timeout-ms", type=int, default=20, help="timeout of a single servo request")
-    args = parser.parse_args(argv)
+app = typer.Typer(add_completion=False, rich_markup_mode="markdown")
+
+
+@app.command(help=__doc__)
+def main(
+    port: Annotated[str, typer.Option(help="serial port of the arm")] = "/dev/ttyACM0",
+    id: Annotated[str, typer.Option(help="name of the calibration file")] = "follower",
+    calibration_dir: Annotated[str, typer.Option(help="directory of the calibration file")] = ".",
+    timeout_ms: Annotated[int, typer.Option(help="timeout of a single servo request in milliseconds")] = 20,
+) -> None:
     logging.basicConfig(level=logging.INFO)
 
-    path = Path(args.calibration_dir) / f"{args.id}.json"
+    path = Path(calibration_dir) / f"{id}.json"
     if path.exists() and input(f"{path} exists, overwrite it? [y/N] ").strip().lower() != "y":
         return
-    with st3215_bus.Buses({BUS: args.port}, timeout_ms=args.timeout_ms) as bus:
+    with st3215_bus.Buses({BUS: port}, timeout_ms=timeout_ms) as bus:
         motors = calibrate(bus)
     path.parent.mkdir(parents=True, exist_ok=True)
     write_calibration_file(path, motors)
@@ -143,4 +147,4 @@ def main(argv: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    app()
