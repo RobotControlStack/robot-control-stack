@@ -160,6 +160,7 @@ class RobotMetaConfig:
         cfg.dof = self.dof
         cfg.joint_limits = self.joint_limits.copy()
         cfg.q_home = self.q_home.copy()
+
         def array(value: np.ndarray | None) -> np.ndarray:
             return np.empty(0) if value is None else np.asarray(value, dtype=np.float64).copy()
 
@@ -311,6 +312,7 @@ ROBOTS: dict[common.RobotType, RobotMetaConfig] = {
         ),
     ),
     common.RobotType.ElRobot: RobotMetaConfig(
+        robot_type=common.RobotType.ElRobot,
         mjcf_model_path="assets/robots/elrobot/elrobot.xml",
         dof=7,
         # joint 6 is bent because the wrist rolls (joints 5 and 7) are collinear at q6 = 0

@@ -645,7 +645,7 @@ def test_wrist_extrinsics_from_last_reading(robot):
 
     # the camera is placed from the flange, a TCP offset does not move it
     cfg = robot.get_config()
-    cfg.tcp_offset = common.Pose(translation=np.array([0.0, 0.0, 0.1]))  # type: ignore
+    cfg.end_effector.tcp_offset = common.Pose(translation=np.array([0.0, 0.0, 0.1]))
     robot.set_config(cfg)
     np.testing.assert_array_equal(strategy.get_extrinsics(), extrinsics)
 

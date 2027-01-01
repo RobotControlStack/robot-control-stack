@@ -40,7 +40,7 @@ class DefaultElRobotHardwareEnv(RCSElRobotConfigEnvCreator):
             joint_limits=rcs.ROBOTS[robot_type].joint_limits,
             q_home=rcs.ROBOTS[robot_type].q_home,
             # The attachment site of the mjcf is already the grasp point between the jaws.
-            tcp_offset=rcs.common.Pose(),
+            end_effector=rcs.common.EndEffectorConfig(tcp_offset=rcs.common.Pose()),
         )
 
         camera_cfgs = None

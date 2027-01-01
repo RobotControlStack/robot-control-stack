@@ -813,7 +813,7 @@ class EmptyWorldElRobot(EmptyWorldFR3):
 
         robot_cfg = cfg.robot_cfgs[lead_robot_name]
         robot_cfg.robot_type = rt
-        robot_cfg.tcp_offset = rcs.common.Pose()
+        robot_cfg.end_effector.tcp_offset = rcs.common.Pose()
         robot_cfg.attachment_site = rcs.ROBOTS[rt].attachment_site
         robot_cfg.kinematic_model_path = rcs.ROBOTS[rt].mjcf_model_path
         # the servo friction stalls the joints up to frictionloss / kp = 2.9 mrad (0.17 deg) short of the target
