@@ -146,6 +146,21 @@ class SO101Calibration:
             fraction = 1.0 - fraction
         return int(round(cal.range_min + fraction * (cal.range_max - cal.range_min)))
 
+    def register_writes(self, bus: st3215_bus.Buses) -> dict[str, dict[int, int]]:
+        """Calibration registers whose value on the servos differs from this calibration, with the values to write."""
+        offsets = read_eeprom_complete(bus, "Offset", ALL_MOTORS)
+        mins = read_eeprom_complete(bus, "MinAngleLimit", ALL_MOTORS)
+        maxes = read_eeprom_complete(bus, "MaxAngleLimit", ALL_MOTORS)
+        writes: dict[str, dict[int, int]] = {"Offset": {}, "MinAngleLimit": {}, "MaxAngleLimit": {}}
+        for motor, cal in self.by_id.items():
+            if decode_sign_magnitude(offsets[motor], OFFSET_SIGN_BIT) != cal.homing_offset:
+                writes["Offset"][motor] = encode_sign_magnitude(cal.homing_offset, OFFSET_SIGN_BIT)
+            if mins[motor] != cal.range_min:
+                writes["MinAngleLimit"][motor] = cal.range_min
+            if maxes[motor] != cal.range_max:
+                writes["MaxAngleLimit"][motor] = cal.range_max
+        return {register: values for register, values in writes.items() if values}
+
 
 class SO101Config(common.RobotConfig):
 
@@ -228,19 +243,7 @@ class SO101(common.Robot):
         self._bus.set_torque(True, list(ALL_MOTORS))
 
     def _calibration_writes(self) -> dict[str, dict[int, int]]:
-        """Calibration registers whose value on the servos differs from the calibration file."""
-        offsets = read_eeprom_complete(self._bus, "Offset", ALL_MOTORS)
-        mins = read_eeprom_complete(self._bus, "MinAngleLimit", ALL_MOTORS)
-        maxes = read_eeprom_complete(self._bus, "MaxAngleLimit", ALL_MOTORS)
-        writes: dict[str, dict[int, int]] = {"Offset": {}, "MinAngleLimit": {}, "MaxAngleLimit": {}}
-        for motor, cal in self._calibration.by_id.items():
-            if decode_sign_magnitude(offsets[motor], OFFSET_SIGN_BIT) != cal.homing_offset:
-                writes["Offset"][motor] = encode_sign_magnitude(cal.homing_offset, OFFSET_SIGN_BIT)
-            if mins[motor] != cal.range_min:
-                writes["MinAngleLimit"][motor] = cal.range_min
-            if maxes[motor] != cal.range_max:
-                writes["MaxAngleLimit"][motor] = cal.range_max
-        writes = {register: values for register, values in writes.items() if values}
+        writes = self._calibration.register_writes(self._bus)
         if writes:
             logger.warning(
                 "The calibration on the servos differs from %s/%s.json, writing the file's calibration to them.",
