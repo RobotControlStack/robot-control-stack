@@ -461,6 +461,9 @@ class SO101Gripper(common.Gripper):
     def reset(self) -> None:
         pass
 
+    def close(self) -> None:
+        """The servo bus belongs to the robot, which closes it."""
+
     def set_normalized_width(self, width: float, _: float = 0) -> None:
         """
         Set the gripper width to a normalized value between 0 and 1.
