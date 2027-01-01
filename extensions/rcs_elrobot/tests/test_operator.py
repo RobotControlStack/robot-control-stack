@@ -10,7 +10,9 @@ import pytest
 import st3215_bus
 from rcs.envs.base import ControlMode, CoverWrapper, MultiRobotWrapper, RelativeTo
 from rcs.envs.configs import EmptyWorldElRobot
+from rcs.operator import keyboard as rcs_keyboard
 from rcs.operator.interface import TeleopCommands, TeleopLoop
+from rcs.operator.keyboard import KeyboardKeys
 from rcs_elrobot import hw, operator
 from rcs_elrobot.configs import DefaultElRobotHardwareEnv
 from rcs_elrobot.hw import ALL_MOTORS, ARM_MOTORS, GRIPPER_MOTOR, ElRobotCalibration
@@ -143,8 +145,8 @@ def wait_for(predicate, timeout: float = 5.0):
 def _fakes(monkeypatch):
     BUSES.clear()
     monkeypatch.setattr(st3215_bus, "Buses", fake_buses)
-    # no keyboard listener in the tests, `_on_press` is called directly
-    monkeypatch.setattr(operator, "HAS_PYNPUT", False)
+    # no keyboard listener in the tests, `keyboard.on_press` is called directly
+    monkeypatch.setattr(rcs_keyboard, "HAS_PYNPUT", False)
 
 
 @pytest.fixture()
@@ -380,37 +382,17 @@ def test_consume_action_format(tmp_path, arm_cfg):
         op.close()
 
 
-def test_keyboard_commands(op):
-    assert op.consume_commands() == TeleopCommands()
-    op._on_press(SimpleNamespace(char="s"))
-    cmds = op.consume_commands()
-    assert cmds.sync_position
-    assert not cmds.failure
-    # edge triggered
-    assert op.consume_commands() == TeleopCommands()
-    op._on_press(SimpleNamespace(char="r"))
-    assert op.consume_commands() == TeleopCommands(failure=True)
-    # other keys and special keys without a character do nothing
-    op._on_press(SimpleNamespace(char="x"))
-    op._on_press(SimpleNamespace(char=None))
-    op._on_press(object())
-    assert op.consume_commands() == TeleopCommands()
-
-
-def test_keyboard_commands_with_pynput(op):
-    keyboard = pytest.importorskip("pynput.keyboard")
-    op._on_press(keyboard.KeyCode.from_char("s"))
-    op._on_press(keyboard.Key.space)
-    assert op.consume_commands() == TeleopCommands(sync_position=True)
-
-
-def test_without_pynput_keyboard_is_disabled(monkeypatch, arm_cfg, caplog):
-    # pynput raises an ImportError when it cannot reach the desktop session, the warning carries its reason
-    monkeypatch.setattr(operator, "PYNPUT_IMPORT_ERROR", ImportError("failed to acquire X connection"))
-    with caplog.at_level(logging.WARNING, logger=operator.__name__):
-        op = ElRobotLeaderOperator(ElRobotLeaderConfig(arms={"right": arm_cfg}))
-    op.close()
-    assert "keyboard triggers disabled: failed to acquire X connection" in caplog.text
+def test_keyboard_commands(arm_cfg):
+    # the keys are handled by rcs.operator.keyboard, tested there, the operator passes its configured keys on
+    op = ElRobotLeaderOperator(ElRobotLeaderConfig(arms={"right": arm_cfg}, keys=KeyboardKeys(sync="a")))
+    try:
+        assert op.consume_commands() == TeleopCommands()
+        op.keyboard.on_press(SimpleNamespace(char="a"))
+        assert op.consume_commands() == TeleopCommands(sync_position=True)
+        op.keyboard.on_press(SimpleNamespace(char="r"))
+        assert op.consume_commands() == TeleopCommands(failure=True)
+    finally:
+        op.close()
 
 
 def drive(monkeypatch, tele: TeleopLoop, steps: int, on_step: typing.Callable[[int], None]):

@@ -70,7 +70,7 @@ The arms stand 30 cm apart in y and are each tilted by 45 degrees about x away f
 2. export both calibrations from NormaCore's station, then stop the station: `st3215-export-calibration --out calibration --name <FOLLOWER_SERIAL>=elrobot --name <LEADER_SERIAL>=elrobot_leader`
 3. go to [`elrobot.py`](elrobot.py) and set `LEADER_PORT`. For hardware set `ROBOT_INSTANCE = RobotPlatform.HARDWARE` and `FOLLOWER_PORT`. For the wrist camera see [Wrist camera](../../extensions/rcs_elrobot/README.md#wrist-camera)
 4. run `python examples/teleop/elrobot.py`, or `python examples/teleop/elrobot.py --record` to record every episode to `DATASET_PATH`
-5. press `s` to sync the follower to the leader (3 s) and follow, `r` to mark a failure and reset, Ctrl+C once to end (on hardware the arm sinks to rest over 3 s first)
+5. press `s` to sync the follower to the leader (3 s) and follow, `space` to start recording, `x` to mark a success or `r` a failure (both save the episode and reset), Ctrl+C once to end (on hardware the arm sinks to rest over 3 s first)
 
 ## Teleoperation of an SO101 with its leader arm
 [`so101.py`](so101.py) drives an [SO101](https://robotcontrolstack.org/extensions/rcs_so101) from its leader arm, in simulation or on hardware. Run all commands from the repository root.
@@ -86,3 +86,4 @@ Install dependencies via
 pip install -r requirements.txt
 ```
 and make sure the `GelloConfig` is commented in and the `QuestConfig` is commented out and adapt your USB IDs to it.
+GELLO has no buttons, the keyboard gives the commands: `s` syncs the robots to GELLO, `space` starts recording, `x` marks a success and `r` a failure (both save the episode and reset). The keys can be changed with `GelloConfig(keys=KeyboardKeys(...))` from `rcs.operator.keyboard`.
